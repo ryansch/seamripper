@@ -6,7 +6,11 @@ MAT_12X12_CUT_AREA_MM = (296.67, 298.80)
 
 
 def _num(value: float) -> str:
-    """Format a millimetre value without a trailing `.0` (100.0 -> "100")."""
+    """Format a millimetre value without a trailing `.0` (100.0 -> "100").
+
+    Only for the calibration constants in this module. The `:g` format keeps just 6
+    significant digits, so it must not be reused for pattern geometry.
+    """
     return f"{value:g}"
 
 

@@ -21,7 +21,28 @@ def test_missing_folder_is_clean_error(tmp_path, capsys):
     out = tmp_path / "nope" / "calibrate.svg"
     assert main(["calibrate", "--out", str(out)]) == 2
     err = capsys.readouterr().err
-    assert "nope" in err and "Traceback" not in err
+    assert err == f"seamripper: folder does not exist: {out.parent}\n"
+
+
+def test_parent_is_a_file_is_clean_error(tmp_path, capsys):
+    parent = tmp_path / "afile"
+    parent.write_text("not a folder")
+    out = parent / "calibrate.svg"
+    assert main(["calibrate", "--out", str(out)]) == 2
+    assert capsys.readouterr().err == f"seamripper: not a folder: {parent}\n"
+
+
+def test_unwritable_out_is_clean_error(tmp_path, capsys):
+    assert main(["calibrate", "--out", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("seamripper: cannot write")
+    assert "Traceback" not in err
+
+
+def test_success_message(tmp_path, capsys):
+    out = tmp_path / "calibrate.svg"
+    assert main(["calibrate", "--out", str(out)]) == 0
+    assert capsys.readouterr().out == f"wrote {out} (100 x 100 mm square)\n"
 
 
 def test_no_subcommand_prints_usage(capsys):

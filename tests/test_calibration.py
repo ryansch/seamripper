@@ -61,8 +61,20 @@ def test_no_transform_anywhere():
 def test_stroke_only():
     path = _root().find(f"{SVG}path")
     assert path.get("fill") == "none" and path.get("stroke") == "#000000"
+    assert path.get("stroke-width") == "0.1"
+
+
+def _mm(value):
+    assert value.endswith("mm")
+    return float(value.removesuffix("mm"))
 
 
 def test_fits_12x12_cut_area():
-    w, h = MAT_12X12_CUT_AREA_MM
-    assert 120 <= w and 120 <= h
+    root = _root()
+    mat_w, mat_h = MAT_12X12_CUT_AREA_MM
+    assert _mm(root.get("width")) <= mat_w
+    assert _mm(root.get("height")) <= mat_h
+    min_x, min_y, vb_w, vb_h = (float(v) for v in root.get("viewBox").split())
+    for x, y in _corners(root.find(f"{SVG}path").get("d")):
+        assert min_x <= x <= min_x + vb_w
+        assert min_y <= y <= min_y + vb_h

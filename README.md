@@ -1,6 +1,8 @@
 # seamripper
 
-Rips cut-ready pieces out of PDF sewing patterns, for Brother ScanNCut cutters.
+Rips cut-ready pieces out of PDF sewing patterns.
+
+The output is meant for Brother ScanNCut cutters.
 
 ## Status
 

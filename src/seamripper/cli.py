@@ -24,10 +24,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def calibrate(out: Path) -> int:
-    if not out.parent.is_dir():
+    if not out.parent.exists():
         print(f"seamripper: folder does not exist: {out.parent}", file=sys.stderr)
         return 2
-    out.write_text(calibration_svg(), encoding="utf-8")
+    if not out.parent.is_dir():
+        print(f"seamripper: not a folder: {out.parent}", file=sys.stderr)
+        return 2
+    try:
+        out.write_text(calibration_svg(), encoding="utf-8")
+    except OSError as e:
+        print(f"seamripper: cannot write {out}: {e.strerror}", file=sys.stderr)
+        return 2
     print(f"wrote {out} (100 x 100 mm square)")
     return 0
 
