@@ -1,0 +1,205 @@
+{
+  "lockfile-version": 1,
+  "manifest": {
+    "schema-version": "1.19.0",
+    "install": {
+      "python314": {
+        "pkg-path": "python314"
+      },
+      "uv": {
+        "pkg-path": "uv"
+      }
+    },
+    "hook": {
+      "on-activate": "export UV_PROJECT_ENVIRONMENT=\"$FLOX_ENV_CACHE/venv\"\nexport UV_CACHE_DIR=\"$FLOX_ENV_CACHE/uv-cache\"\nexport UV_PYTHON=\"$FLOX_ENV/bin/python3\"\nexport UV_PYTHON_DOWNLOADS=never\nif [ -f \"$FLOX_ENV_PROJECT/pyproject.toml\" ]; then\n  uv sync --quiet --project \"$FLOX_ENV_PROJECT\"\nfi\nif [ -f \"$UV_PROJECT_ENVIRONMENT/bin/activate\" ]; then\n  source \"$UV_PROJECT_ENVIRONMENT/bin/activate\"\nfi\n"
+    },
+    "profile": {},
+    "options": {}
+  },
+  "packages": [
+    {
+      "attr_path": "python314",
+      "broken": false,
+      "derivation": "/nix/store/1bj1s2al52s68gfg560vqab9p0km7md1-python3-3.14.11.drv",
+      "description": "High-level dynamically-typed programming language",
+      "install_id": "python314",
+      "license": "Python-2.0",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=08188e72276848880a783b2a36619fe3766f3173",
+      "name": "python3-3.14.11",
+      "pname": "python314",
+      "rev": "08188e72276848880a783b2a36619fe3766f3173",
+      "rev_count": 1152056,
+      "rev_date": "2026-12-26T07:53:29Z",
+      "scrape_date": "2026-12-28T05:48:59.563903Z",
+      "stabilities": [
+        "unstable"
+      ],
+      "unfree": false,
+      "version": "python3-3.14.11",
+      "outputs_to_install": [
+        "out",
+        "out"
+      ],
+      "outputs": {
+        "out": "/nix/store/xbqiskk9nqbql6vjy53jdvvn04nda3ay-python3-3.14.11"
+      },
+      "system": "aarch64-darwin",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "python314",
+      "broken": false,
+      "derivation": "/nix/store/c5h8nwzcrn5fs3i2ck2ydmrznrq30am6-python3-3.14.11.drv",
+      "description": "High-level dynamically-typed programming language",
+      "install_id": "python314",
+      "license": "Python-2.0",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=08188e72276848880a783b2a36619fe3766f3173",
+      "name": "python3-3.14.11",
+      "pname": "python314",
+      "rev": "08188e72276848880a783b2a36619fe3766f3173",
+      "rev_count": 1152056,
+      "rev_date": "2026-12-26T07:53:29Z",
+      "scrape_date": "2026-12-28T06:13:36.166006Z",
+      "stabilities": [
+        "unstable"
+      ],
+      "unfree": false,
+      "version": "python3-3.14.11",
+      "outputs_to_install": [
+        "out",
+        "out",
+        "out"
+      ],
+      "outputs": {
+        "debug": "/nix/store/pfsbwgrwl29lz8izn8gj5n9d30w5k7sd-python3-3.14.11-debug",
+        "out": "/nix/store/hx7126sihp5cwj1fk5p4yklh493qsayd-python3-3.14.11"
+      },
+      "system": "aarch64-linux",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "python314",
+      "broken": false,
+      "derivation": "/nix/store/2v6krwpx2md777nz6vr7irva5mxva5wk-python3-3.14.11.drv",
+      "description": "High-level dynamically-typed programming language",
+      "install_id": "python314",
+      "license": "Python-2.0",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=08188e72276848880a783b2a36619fe3766f3173",
+      "name": "python3-3.14.11",
+      "pname": "python314",
+      "rev": "08188e72276848880a783b2a36619fe3766f3173",
+      "rev_count": 1152056,
+      "rev_date": "2026-12-26T07:53:29Z",
+      "scrape_date": "2026-12-28T06:40:30.988894Z",
+      "stabilities": [
+        "unstable"
+      ],
+      "unfree": false,
+      "version": "python3-3.14.11",
+      "outputs_to_install": [
+        "out",
+        "out",
+        "out"
+      ],
+      "outputs": {
+        "debug": "/nix/store/s3sny1zgy8hx38bsygqyazq70wyvw9qz-python3-3.14.11-debug",
+        "out": "/nix/store/m25558qh08q0f75xw8nkmffjhnrm55n6-python3-3.14.11"
+      },
+      "system": "x86_64-linux",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "uv",
+      "broken": false,
+      "derivation": "/nix/store/hf6zgsd9ck6qirs0ldcnspi6wn8dnj72-uv-0.14.0.drv",
+      "description": "Extremely fast Python package installer and resolver, written in Rust",
+      "install_id": "uv",
+      "license": "[ Apache-2.0, MIT ]",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=08188e72276848880a783b2a36619fe3766f3173",
+      "name": "uv-0.14.0",
+      "pname": "uv",
+      "rev": "08188e72276848880a783b2a36619fe3766f3173",
+      "rev_count": 1152056,
+      "rev_date": "2026-12-26T07:53:29Z",
+      "scrape_date": "2026-12-28T05:48:59.751612Z",
+      "stabilities": [
+        "unstable"
+      ],
+      "unfree": false,
+      "version": "0.14.0",
+      "outputs_to_install": [
+        "out",
+        "out"
+      ],
+      "outputs": {
+        "out": "/nix/store/x8ibyv9gjp605jwiqv3wsh7xlcqd6zcl-uv-0.14.0"
+      },
+      "system": "aarch64-darwin",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "uv",
+      "broken": false,
+      "derivation": "/nix/store/4fzbcdmk5s0sy57qblk96xgxg1lhsbjj-uv-0.14.0.drv",
+      "description": "Extremely fast Python package installer and resolver, written in Rust",
+      "install_id": "uv",
+      "license": "[ Apache-2.0, MIT ]",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=08188e72276848880a783b2a36619fe3766f3173",
+      "name": "uv-0.14.0",
+      "pname": "uv",
+      "rev": "08188e72276848880a783b2a36619fe3766f3173",
+      "rev_count": 1152056,
+      "rev_date": "2026-12-26T07:53:29Z",
+      "scrape_date": "2026-12-28T06:13:36.336399Z",
+      "stabilities": [
+        "unstable"
+      ],
+      "unfree": false,
+      "version": "0.14.0",
+      "outputs_to_install": [
+        "out",
+        "out"
+      ],
+      "outputs": {
+        "out": "/nix/store/71ff1g0b2dkv6dcvcn5c3xfirl9w4s4w-uv-0.14.0"
+      },
+      "system": "aarch64-linux",
+      "group": "toplevel",
+      "priority": 5
+    },
+    {
+      "attr_path": "uv",
+      "broken": false,
+      "derivation": "/nix/store/6is825z7lls8j9rr9jms1qx8mwnn41jz-uv-0.14.0.drv",
+      "description": "Extremely fast Python package installer and resolver, written in Rust",
+      "install_id": "uv",
+      "license": "[ Apache-2.0, MIT ]",
+      "locked_url": "https://github.com/flox/nixpkgs?rev=08188e72276848880a783b2a36619fe3766f3173",
+      "name": "uv-0.14.0",
+      "pname": "uv",
+      "rev": "08188e72276848880a783b2a36619fe3766f3173",
+      "rev_count": 1152056,
+      "rev_date": "2026-12-26T07:53:29Z",
+      "scrape_date": "2026-12-28T06:40:31.156243Z",
+      "stabilities": [
+        "unstable"
+      ],
+      "unfree": false,
+      "version": "0.14.0",
+      "outputs_to_install": [
+        "out",
+        "out"
+      ],
+      "outputs": {
+        "out": "/nix/store/h4d7rzh0n66qkr9arnrnpmjrqkx4gysa-uv-0.14.0"
+      },
+      "system": "x86_64-linux",
+      "group": "toplevel",
+      "priority": 5
+    }
+  ]
+}
