@@ -257,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except OSError as e:  # the library (or cut's folder) can't be read or written
         verb = "read" if args.command in ("pieces", "cut") else "write"
-        where = e.filename if e.filename is not None else args.library
+        where = e.filename if e.filename is not None else getattr(args, "library", "")
         print(f"seamripper: cannot {verb} {where}: {e.strerror or e}", file=sys.stderr)
         return 2
     raise AssertionError(f"unhandled command {args.command}")

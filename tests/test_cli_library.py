@@ -200,16 +200,15 @@ def test_allowance_library_is_a_file(tmp_path, capsys):
     assert err.startswith("seamripper: ")
 
 
-def test_allowance_unwritable_pattern_folder(imported, capsys):
-    folder = imported / "goose"
-    folder.chmod(0o555)
-    try:
-        code, _, err = run(capsys, "allowance", "body", "--mm", "5", "--library", str(imported))
-    finally:
-        folder.chmod(0o755)
+def test_allowance_unwritable_pattern_folder(imported, capsys, monkeypatch):
+    def denied(src, dst):
+        raise PermissionError(13, "Permission denied", str(src))
+
+    monkeypatch.setattr("seamripper.library.os.replace", denied)
+    code, _, err = run(capsys, "allowance", "body", "--mm", "5", "--library", str(imported))
+    tmp = imported / "goose" / ".pattern.json.tmp"
     assert code == 2
-    assert err.startswith(f"seamripper: cannot write {folder / '.pattern.json.tmp'}: ")
-    assert "Traceback" not in err
+    assert err == f"seamripper: cannot write {tmp}: Permission denied\n"
 
 
 def test_allowance_zero_means_included(imported, capsys):
@@ -365,3 +364,13 @@ def test_pieces_size_ignores_holes_opened_by_allowance(tmp_path, capsys, monkeyp
     calls.clear()
     assert main(["pieces", "body", "--library", str(lib)]) == 0
     assert calls == ["g/15in/1-body"]
+
+
+def test_os_error_without_filename_outside_library_commands(tmp_path, capsys, monkeypatch):
+    def broken(out):
+        raise OSError(32, "Broken pipe")
+
+    monkeypatch.setattr(cli, "calibrate", broken)
+    code, _, err = run(capsys, "calibrate", "--out", str(tmp_path / "c.svg"))
+    assert code == 2
+    assert err.startswith("seamripper: cannot write")
