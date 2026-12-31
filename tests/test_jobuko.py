@@ -1,7 +1,19 @@
 import hashlib
 
 import pytest
-from goosegen import BODY, JOIN_OFFSET, NECK, make_goose_pdf, polyline, square_pair, text
+from goosegen import (
+    BODY,
+    BODY_ANGLE,
+    BODY_DASH,
+    JOIN_OFFSET,
+    NECK,
+    NECK_DASH,
+    body_point,
+    make_goose_pdf,
+    polyline,
+    square_pair,
+    text,
+)
 from pdfgen import make_pdf
 from shapely.affinity import translate
 from shapely.geometry import Polygon
@@ -168,4 +180,81 @@ def test_copies_with_different_counts_are_an_error(tmp_path):
     page1 = HEADING + square_pair(1.0) + _labelled(SQUARE, "2A")
     page2 = square_pair(1.0) + _labelled(SQUARE, "2A").replace("(CUT 1)", "(CUT 2)")
     with pytest.raises(PatternError, match="15in 2A BEAK: copies give different cut/trace counts"):
+        read_pattern(make_pdf(tmp_path / "g.pdf", [page1, page2]), "g")
+
+
+def test_no_pieces_is_an_error(tmp_path):
+    page = HEADING + square_pair(1.0)
+    with pytest.raises(PatternError, match="no pieces found"):
+        read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")
+
+
+# Crosses itself at (46.67, 46.67): a 533 mm² lobe (left) and a 2133 mm² lobe (right).
+FIGURE_EIGHT = [(20.0, 20.0), (100.0, 100.0), (100.0, 20.0), (20.0, 60.0)]
+
+
+def _figure_eight(number="1"):
+    labels = text((85.0, 40.0), number) if number else ""
+    return (
+        polyline(FIGURE_EIGHT, closed=True)
+        + labels
+        + text((80.0, 50.0), "BODY")
+        + text((80.0, 60.0), "CUT 1")
+    )
+
+
+def test_labelled_outline_crossing_itself_is_an_error(tmp_path):
+    page = HEADING + square_pair(1.0) + _figure_eight()
+    with pytest.raises(
+        PatternError, match="15in 1 BODY: outline crosses itself; 533 mm² would be lost"
+    ):
+        read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")
+
+
+def test_unlabelled_outline_crossing_itself_is_ignored(tmp_path):
+    page = HEADING + square_pair(1.0) + _figure_eight(number=None) + _labelled(SQUARE, "2A")
+    pattern = read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")
+    assert [p.slug for p in pattern.pieces] == ["2a-beak"]
+    assert any("unlabelled shape on page 1" in line for line in pattern.ignored)
+
+
+def test_label_outside_every_outline_is_listed_as_ignored(tmp_path):
+    # Piece 4's outline is an open stroke, so it is dropped; its labels stay behind.
+    wing = (
+        polyline([(30.0, 160.0), (120.0, 160.0), (120.0, 220.0), (40.0, 215.0)])
+        + text((60.0, 180.0), "4")
+        + text((60.0, 187.0), "WING")
+        + text((60.0, 194.0), "CUT 2")
+    )
+    footer = text((100.0, 262.0), "7")  # a page number: no name or count nearby
+    page = HEADING + square_pair(1.0) + _labelled(SQUARE, "2A") + wing + footer
+    pattern = read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")
+    assert [p.slug for p in pattern.pieces] == ["2a-beak"]
+    assert pattern.ignored == [
+        'ignored: label "4" on page 1 is not inside any outline',
+        'ignored: label "CUT 2" on page 1 is not inside any outline',
+    ]
+
+
+def test_malformed_drawing_is_a_pattern_error(tmp_path):
+    page = HEADING + square_pair(1.0) + "q 10 10 m 20 l S Q\n"
+    with pytest.raises(PatternError, match=r"g\.pdf: drawing can't be read \("):
+        read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")
+
+
+def test_part_crossing_itself_is_an_error(tmp_path):
+    # The neck with its top corners swapped: it crosses itself, losing a 214 mm² lobe.
+    crossed = [NECK[0], NECK[2], NECK[1], NECK[3]]
+    page1 = HEADING + square_pair(1.0) + polyline(crossed) + polyline(NECK_DASH, dashed=True)
+    page2 = (
+        square_pair(1.0)
+        + polyline([body_point(p) for p in BODY])
+        + polyline([body_point(p) for p in BODY_DASH], dashed=True)
+        + text(body_point((20.0, 40.0)), "1", angle=-BODY_ANGLE)
+        + text(body_point((14.0, 50.0)), "BODY", angle=-BODY_ANGLE)
+        + text(body_point((14.0, 60.0)), "CUT 2", angle=-BODY_ANGLE)
+    )
+    with pytest.raises(
+        PatternError, match="15in 1 BODY: outline crosses itself; 214 mm² would be lost"
+    ):
         read_pattern(make_pdf(tmp_path / "g.pdf", [page1, page2]), "g")

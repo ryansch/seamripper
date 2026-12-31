@@ -43,6 +43,9 @@ _MIN_DASH_MM = 1.0  # as in outlines.join_at_dashes: shorter dashed edges don't 
 _MATCH_MIN_POINTS = 3
 _MATCH_MIN_LENGTH_MM = 15.0
 _MATCH_TOL_MM = 0.05
+# A number run outside every outline is reported only with a name or count this close
+# (a lone number is usually a page number in the footer).
+_LABEL_NEAR_MM = 40.0
 
 
 class PatternError(Exception):
@@ -70,8 +73,11 @@ def read_pattern(pdf_path: Path, slug: str) -> ImportedPattern:
     with pikepdf.open(pdf_path) as pdf:
         title = str(pdf.docinfo.get("/Title", "")).strip() or pdf_path.stem
         page_sizes = [_page_size_mm(page) for page in pdf.pages]
-    strokes = read_strokes(pdf_path)
-    runs = read_text(pdf_path)
+    try:
+        strokes = read_strokes(pdf_path)
+        runs = read_text(pdf_path)
+    except (ValueError, TypeError, IndexError) as e:
+        raise PatternError(f"{pdf_path.name}: drawing can't be read ({e})") from e
     n_pages = len(page_sizes)
 
     checks = []
@@ -90,6 +96,7 @@ def read_pattern(pdf_path: Path, slug: str) -> ImportedPattern:
     outlines_by_page = [chain_outlines(strokes_by_page[p], page_sizes[p]) for p in range(n_pages)]
 
     shapes: list[_Shape] = []
+    lent: set[int] = set()  # id() of runs lent to an outline on another page
     for p in range(n_pages):
         outlines = outlines_by_page[p]
         own = _own_labels(outlines, runs_by_page[p])
@@ -100,16 +107,24 @@ def read_pattern(pdf_path: Path, slug: str) -> ImportedPattern:
                     i, outlines, p, page_size, strokes_by_page, runs_by_page
                 )
                 if borrowed is not None:
-                    labels = borrowed
+                    labels, used = borrowed
+                    lent.update(used)
             shapes.append(_Shape(page_size[p], outline, labels))
 
     labelled, unlabelled = _dedupe(shapes)
     pieces = _pieces(labelled, unlabelled)
+    if not pieces:
+        raise PatternError("no pieces found")
     ignored = [
         f"ignored: unlabelled shape on page {s.outline.page + 1}, {_dims(s.outline)} mm"
         for s in unlabelled
         if not _dashes(s.outline)
     ]
+    for p in range(n_pages):
+        for r in _stray_labels(runs_by_page[p], outlines_by_page[p], page_sizes[p], lent):
+            ignored.append(
+                f'ignored: label "{_norm(r.text)}" on page {p + 1} is not inside any outline'
+            )
     order = {size: i for i, size in enumerate(sizes)}
     pieces.sort(key=lambda pc: (order[pc.size], *_number_key(pc.number), pc.name))
     return ImportedPattern(slug, title, sha, sizes, pieces, checks, ignored)
@@ -170,6 +185,42 @@ def _own_labels(outlines: list[Outline], runs: list[TextRun]) -> list[_Labels]:
     return [_parse(t, f"page {o.page + 1}") for o, t in zip(outlines, texts, strict=True)]
 
 
+def _stray_labels(
+    runs: list[TextRun], outlines: list[Outline], page_size: tuple[float, float], lent: set[int]
+) -> list[TextRun]:
+    """Runs on the page that look like a piece's label but label no outline.
+
+    A run labels an outline when it lies inside one on its page or was lent to one on
+    another page. Runs off the page (leaked from a neighbour) aren't reported; a number
+    is reported only with a name or count within `_LABEL_NEAR_MM`, any count always.
+    """
+    w, h = page_size
+
+    def stray(r: TextRun) -> bool:
+        x, y = r.origin
+        return (
+            0 <= x <= w
+            and 0 <= y <= h
+            and id(r) not in lent
+            and _smallest_containing(outlines, r.origin) is None
+        )
+
+    def near_label(r: TextRun) -> bool:
+        return any(
+            o is not r
+            and (_NAME.match(_norm(o.text)) or _COUNT.match(_norm(o.text)))
+            and math.dist(o.origin, r.origin) <= _LABEL_NEAR_MM
+            for o in runs
+        )
+
+    out = []
+    for r in runs:
+        t = _norm(r.text)
+        if stray(r) and (_COUNT.match(t) or (_NUMBER.match(t) and near_label(r))):
+            out.append(r)
+    return out
+
+
 def _smallest_containing(outlines: list[Outline], point) -> int | None:
     best = None
     pt = Point(point)
@@ -188,22 +239,26 @@ def _borrowed_labels(
     page_size: list[str],
     strokes_by_page: list[list[Stroke]],
     runs_by_page: list[list[TextRun]],
-) -> _Labels | None:
+) -> tuple[_Labels, set[int]] | None:
     """Labels for an outline from same-size pages that print one of its strokes shifted.
 
-    Returns None if no such page gives it a number; raises if two shifts disagree.
+    Returns the labels and the id() of every run lent, or None if no such page gives it
+    a number; raises if two shifts disagree.
     """
     outline = outlines[index]
     found: _Labels | None = None
+    used: set[int] = set()
     for other in range(len(strokes_by_page)):
         if other == page or page_size[other] != page_size[page]:
             continue
         for dx, dy in _shifts(outline.sources, strokes_by_page[other]):
             texts = []
+            inside = []
             for r in runs_by_page[other]:
                 origin = (r.origin[0] - dx, r.origin[1] - dy)
                 if _smallest_containing(outlines, origin) == index:
                     texts.append(_norm(r.text))
+                    inside.append(id(r))
             where = f"page {page + 1} (labels on page {other + 1})"
             labels = _parse(texts, where)
             if labels.number is None:
@@ -215,7 +270,8 @@ def _borrowed_labels(
             ):
                 raise PatternError(f"{where}: labels disagree with another page's")
             found = labels
-    return found
+            used.update(inside)
+    return None if found is None else (found, used)
 
 
 def _shifts(sources, others: list[Stroke]) -> list[tuple[float, float]]:
@@ -294,6 +350,8 @@ def _pieces(labelled: list[_Shape], unlabelled: list[_Shape]) -> list[Piece]:
             raise PatternError(
                 f"{s.size}: piece {s.labels.number} on page {s.outline.page + 1} has no {missing}"
             )
+    for s in labelled:
+        _check_whole(s.outline, s)
     polygons = {id(s): s.outline.polygon for s in labelled}
     taken: set[int] = set()
     for part in (s for s in unlabelled if _dashes(s.outline)):
@@ -311,6 +369,7 @@ def _pieces(labelled: list[_Shape], unlabelled: list[_Shape]) -> list[Piece]:
                 abs(math.dist(*e) - math.dist(*part_dash)) for e in _dashes(s.outline)
             ),
         )
+        _check_whole(part.outline, partner)
         try:
             polygons[id(partner)] = join_at_dashes(moving=partner.outline, fixed=part.outline)
         except JoinError as e:
@@ -334,6 +393,15 @@ def _pieces(labelled: list[_Shape], unlabelled: list[_Shape]) -> list[Piece]:
         )
         for s in labelled
     ]
+
+
+def _check_whole(outline: Outline, owner: _Shape) -> None:
+    """Refuse an outline that lost more than a tick loop where it crossed itself."""
+    if outline.dropped_area_mm2 > 0:
+        raise PatternError(
+            f"{_who(owner)}: outline crosses itself; "
+            f"{outline.dropped_area_mm2:.0f} mm² would be lost"
+        )
 
 
 def _number_key(number: str) -> tuple[int, str]:

@@ -2,12 +2,14 @@ import json
 import re
 
 import pytest
-from goosegen import make_goose_pdf
+from goosegen import make_goose_pdf, square_pair, text
+from pdfgen import make_pdf
 
 from seamripper import library
 from seamripper.cli import build_parser, default_slug, main
 
 BODY = "goose/15in/1-body"
+HEADING = text((28.0, 50.0), "15\\224 / 38 cm")
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +88,16 @@ def test_import_scaled_squares_fails(tmp_path, lib, capsys):
     assert err.startswith("seamripper: page 1")
     assert "Traceback" not in err
     assert not lib.exists() or not list(lib.iterdir())
+
+
+def test_import_with_no_pieces_leaves_pattern_untouched(tmp_path, imported, capsys):
+    before = (imported / "goose" / "pattern.json").read_bytes()
+    empty = make_pdf(tmp_path / "empty.pdf", [HEADING + square_pair(1.0)])
+    code, _, err = run(capsys, "import", str(empty), "--name", "goose", "--library", str(imported))
+    assert code == 2
+    assert err == "seamripper: no pieces found\n"
+    assert (imported / "goose" / "pattern.json").read_bytes() == before
+    assert len(library.load_all(imported)) == 4
 
 
 def test_import_missing_pdf(tmp_path, lib, capsys):
