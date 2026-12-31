@@ -366,11 +366,23 @@ def test_pieces_size_ignores_holes_opened_by_allowance(tmp_path, capsys, monkeyp
     assert calls == ["g/15in/1-body"]
 
 
-def test_os_error_without_filename_outside_library_commands(tmp_path, capsys, monkeypatch):
+def test_os_error_without_filename_names_the_output(tmp_path, capsys, monkeypatch):
     def broken(out):
-        raise OSError(32, "Broken pipe")
+        raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(cli, "calibrate", broken)
-    code, _, err = run(capsys, "calibrate", "--out", str(tmp_path / "c.svg"))
+    out = tmp_path / "c.svg"
+    code, _, err = run(capsys, "calibrate", "--out", str(out))
     assert code == 2
-    assert err.startswith("seamripper: cannot write")
+    assert err == f"seamripper: cannot write {out}: Input/output error\n"
+
+
+def test_broken_pipe_on_stdout_exits_quietly(imported, capsys, monkeypatch):
+    # e.g. `seamripper pieces | head -1`: not a library error.
+    def closed(queries, root):
+        raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(cli, "list_pieces", closed)
+    code, _, err = run(capsys, "pieces", "--library", str(imported))
+    assert code == 1
+    assert err == ""

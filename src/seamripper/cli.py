@@ -2,6 +2,7 @@
 
 import argparse
 import dataclasses
+import os
 import re
 import sys
 from pathlib import Path
@@ -255,9 +256,18 @@ def main(argv: list[str] | None = None) -> int:
     except (_Stop, PatternError, TestSquareError, LibraryError, DoesNotFit) as e:
         print(f"seamripper: {e}", file=sys.stderr)
         return 2
+    except BrokenPipeError:
+        # stdout was closed early (e.g. piped into `head`): not an error worth a message.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass  # stdout has no file descriptor (e.g. captured)
+        return 1
     except OSError as e:  # the library (or cut's folder) can't be read or written
         verb = "read" if args.command in ("pieces", "cut") else "write"
-        where = e.filename if e.filename is not None else getattr(args, "library", "")
+        where = e.filename
+        if where is None:
+            where = getattr(args, "library", None) or getattr(args, "out", "")
         print(f"seamripper: cannot {verb} {where}: {e.strerror or e}", file=sys.stderr)
         return 2
     raise AssertionError(f"unhandled command {args.command}")

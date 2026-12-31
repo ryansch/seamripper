@@ -412,3 +412,13 @@ def test_ring_of_many_separate_segments_chains_without_recursion_error():
 
     assert len(outlines) == 1
     assert outlines[0].polygon.area == pytest.approx(math.pi * r * r, rel=0.001)
+
+
+def test_figure_eight_with_a_spike_still_records_the_dropped_lobe():
+    # make_valid gives GeometryCollection([MultiPolygon, LineString]) here.
+    stroke = _s((20, 20), (100, 100), (100, 20), (20, 60), (10, 65), (20, 60), closed=True)
+
+    (outline,) = chain_outlines([stroke], PAGE)
+
+    assert outline.polygon.area == pytest.approx(2133.3, abs=0.5)
+    assert outline.dropped_area_mm2 == pytest.approx(533.3, abs=0.5)

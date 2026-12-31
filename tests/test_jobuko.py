@@ -258,3 +258,18 @@ def test_part_crossing_itself_is_an_error(tmp_path):
         PatternError, match="15in 1 BODY: outline crosses itself; 214 mm² would be lost"
     ):
         read_pattern(make_pdf(tmp_path / "g.pdf", [page1, page2]), "g")
+
+
+def test_labelled_figure_eight_with_a_spike_is_an_error(tmp_path):
+    spiked = [*FIGURE_EIGHT, (10.0, 65.0), (20.0, 60.0)]
+    page = (
+        HEADING
+        + square_pair(1.0)
+        + _figure_eight().replace(
+            polyline(FIGURE_EIGHT, closed=True), polyline(spiked, closed=True)
+        )
+    )
+    with pytest.raises(
+        PatternError, match="15in 1 BODY: outline crosses itself; 533 mm² would be lost"
+    ):
+        read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")

@@ -245,9 +245,9 @@ def _polygon(points: list[Point]) -> tuple[Polygon, float] | None:
     polygon = Polygon(points)
     dropped = 0.0
     if not polygon.is_valid:
-        fixed = make_valid(polygon)
-        parts = [g for g in getattr(fixed, "geoms", [fixed]) if isinstance(g, Polygon)]
+        parts = _polygon_parts(make_valid(polygon))
         if not parts:
+            # make_valid keeps all the area, so no polygon part means the loop has none.
             return None
         polygon = max(parts, key=lambda g: g.area)
         dropped = sum(g.area for g in parts) - polygon.area
@@ -256,6 +256,13 @@ def _polygon(points: list[Point]) -> tuple[Polygon, float] | None:
     if polygon.is_empty or polygon.area <= 0:
         return None
     return polygon, dropped
+
+
+def _polygon_parts(geometry) -> list[Polygon]:
+    """Every polygon in a geometry, however deeply nested in collections."""
+    if isinstance(geometry, Polygon):
+        return [geometry]
+    return [p for g in getattr(geometry, "geoms", []) for p in _polygon_parts(g)]
 
 
 def _keep(polygon: Polygon, page_size: tuple[float, float], min_size: float) -> bool:
