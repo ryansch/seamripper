@@ -141,6 +141,9 @@ class ReplyReader:
         self._read = read
         self._clock = clock
         self._buf = bytearray()
+        # The header of the latest reply, set before its data is read, so a caller can still
+        # finish the exchange (ACK a COMPLETE) when the data then fails.
+        self.last_header: Reply | None = None
 
     def _chunk(self, deadline: float) -> bytes:
         """The next non-empty chunk from bulk IN, or `TimeoutError` past `deadline`."""
@@ -180,6 +183,7 @@ class ReplyReader:
             words = words[1:]
         command = words[0] if words else ""
         fields = _parse_fields(words[1:])
+        self.last_header = Reply(command=command, fields=dict(fields), data=None, text=head)
         if not has_data:
             return Reply(command=command, fields=fields, data=None, text=head)
 

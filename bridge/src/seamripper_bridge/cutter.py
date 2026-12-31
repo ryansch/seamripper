@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from .errors import BridgeError
 from .transport import CutterAbsent, Transport, UsbFailure
-from .wire import ACK, ReplyReader, fcm_header, pcscan_command, scan_geometry, write_command
+from .wire import ACK, Reply, ReplyReader, fcm_header, pcscan_command, scan_geometry, write_command
 
 _READY = 0xA0
 _IDENTIFY = (("a1", 0xA1), ("firmware", 0xA2), ("a3", 0xA3), ("a4", 0xA4))
@@ -28,6 +28,10 @@ class ScanResult:
     height: int
     rgb: bytearray
     reply_text: str
+
+
+def _is_scan_complete(reply: Reply) -> bool:
+    return reply.command == "COMPLETE" and reply.fields.get("FUNCTION") == "PCSCAN"
 
 
 @contextmanager
@@ -101,18 +105,27 @@ class Cutter:
             geometry = scan_geometry(mat, dpi)
         except KeyError:
             raise BridgeError.unknown_mat() from None
+        if geometry.width <= 0:
+            raise BridgeError.bad_request("That scan resolution isn't available.")
         with self._lock:
             self._check_ready()
             with _plain_errors():
                 write_command(self._transport.bulk_out, pcscan_command(geometry, dpi))
                 deadline = self._clock() + deadline_s
                 replies = self._reader()
-                while True:
-                    reply = replies.next(deadline)
-                    if reply.command == "NACK":
-                        raise BridgeError.said_no(reply.text)
-                    if reply.command == "COMPLETE" and reply.fields.get("FUNCTION") == "PCSCAN":
-                        break
+                try:
+                    while True:
+                        reply = replies.next(deadline)
+                        if reply.command == "NACK":
+                            raise BridgeError.said_no(reply.text)
+                        if _is_scan_complete(reply):
+                            break
+                except Exception:
+                    # A COMPLETE whose data then failed: finish the exchange anyway, or the
+                    # cutter can stay stuck on its scanning screen.
+                    if replies.last_header is not None and _is_scan_complete(replies.last_header):
+                        self._ack_quietly()
+                    raise
                 # The cutter waits for this after every COMPLETE, whatever it said.
                 write_command(self._transport.bulk_out, ACK)
 
@@ -130,6 +143,12 @@ class Cutter:
                 rgb=reply.data,
                 reply_text=reply.text,
             )
+
+    def _ack_quietly(self) -> None:
+        try:
+            write_command(self._transport.bulk_out, ACK)
+        except (CutterAbsent, UsbFailure, TimeoutError):
+            pass  # best effort; the scan has already failed
 
     def send(self, fcm: bytes, deadline_s: float = 60) -> str:
         header = fcm_header(len(fcm))

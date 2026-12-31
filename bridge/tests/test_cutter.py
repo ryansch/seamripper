@@ -4,7 +4,7 @@ import pytest
 from seamripper_bridge.cutter import Cutter, ScanResult
 from seamripper_bridge.errors import BridgeError
 from seamripper_bridge.fakecutter import FakeCutter
-from seamripper_bridge.transport import UsbFailure
+from seamripper_bridge.transport import CutterAbsent, UsbFailure
 from seamripper_bridge.wire import ACK, fcm_header, pcscan_command, scan_geometry
 
 FCM = b"#FCM" + b"x" * 100
@@ -331,3 +331,66 @@ def test_every_error_code_has_its_status():
         "not_ready": 409,
         "unauthorized": 401,
     }
+
+
+def _answer_scan_with(fake, monkeypatch, *parts):
+    monkeypatch.setattr(fake, "_scan", lambda text: fake._queue(b"@BCCL ACK\r", *parts))
+
+
+def test_scan_data_cut_short_still_acks(monkeypatch):
+    fake, cutter = make()
+    _answer_scan_with(
+        fake, monkeypatch, b"@BCCL COMPLETE FUNCTION=PCSCAN SIZE=100 DATA=", b"0123456789"
+    )
+    raises_code("usb_error", cutter.scan, "12x12", 200)
+    assert fake.acks == [ACK]
+
+
+def test_scan_bad_size_still_acks(monkeypatch):
+    fake, cutter = make()
+    _answer_scan_with(fake, monkeypatch, b"@BCCL COMPLETE FUNCTION=PCSCAN SIZE=lots DATA=")
+    raises_code("usb_error", cutter.scan, "12x12", 200)
+    assert fake.acks == [ACK]
+
+
+def test_scan_ack_failure_after_cut_short_data_is_swallowed(monkeypatch):
+    fake, cutter = make()
+    _answer_scan_with(
+        fake, monkeypatch, b"@BCCL COMPLETE FUNCTION=PCSCAN SIZE=100 DATA=", b"0123456789"
+    )
+    real_bulk_out = fake.bulk_out
+
+    def bulk_out(data):
+        if fake.commands:  # the PCSCAN went out; the cutter vanishes before the host ACK
+            raise CutterAbsent("gone")
+        real_bulk_out(data)
+
+    fake.bulk_out = bulk_out
+    # The data timeout is the failure reported, not the ACK that could not be written.
+    raises_code("usb_error", cutter.scan, "12x12", 200)
+
+
+def test_scan_without_complete_sends_no_ack():
+    fake, cutter = make()
+    fake.silent = True
+    raises_code("usb_error", cutter.scan, "12x12", 200)
+    assert fake.acks == []
+
+
+def test_scan_resolution_too_low_for_any_width():
+    fake, cutter = make()
+    error = raises_code("bad_request", cutter.scan, "12x12", 1)
+    assert error.message == "That scan resolution isn't available."
+    assert fake.commands == []
+
+
+def test_send_unplug_on_last_header_byte_is_absent():
+    fake, cutter = make()
+    fake.unplug_after_out_bytes = len(fcm_header(len(FCM)))
+    raises_code("cutter_absent", cutter.send, FCM)
+
+
+def test_send_unplug_on_first_file_byte_is_maybe_sent():
+    fake, cutter = make()
+    fake.unplug_after_out_bytes = len(fcm_header(len(FCM))) + 1
+    raises_code("maybe_sent", cutter.send, FCM)
