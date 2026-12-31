@@ -1,4 +1,4 @@
-"""Read stroked vector paths from a PDF's content streams.
+"""Read stroked vector paths and positioned text runs from a PDF's content streams.
 
 The walker (`ContentWalker`) interprets the graphics-state operators (q, Q, cm, d,
 gs, Do) and hands every other operator to `operator()`, so readers for other
@@ -30,6 +30,13 @@ class Stroke:
     points: tuple[tuple[float, float], ...]
     dashed: bool
     closed: bool
+
+
+@dataclass(frozen=True)
+class TextRun:
+    page: int
+    text: str
+    origin: tuple[float, float]  # mm from the page's top-left, y down; start on the baseline
 
 
 def multiply(m: Matrix, n: Matrix) -> Matrix:
@@ -290,3 +297,76 @@ def read_strokes(pdf_path: Path) -> list[Stroke]:
             reader.walk()
             strokes.extend(reader.strokes)
     return strokes
+
+
+@dataclass
+class _TextState(GraphicsState):
+    """Graphics state plus the text-state field the reader needs (saved by q/Q)."""
+
+    leading: float = 0.0
+
+
+def _decode(value) -> str:
+    return bytes(value).decode("cp1252", errors="replace")
+
+
+class _TextReader(ContentWalker):
+    """Text matrix and line matrix are not graphics state: BT resets them, q/Q don't touch them."""
+
+    def __init__(self, page: pikepdf.Page, page_index: int):
+        super().__init__(page, page_index)
+        self.runs: list[TextRun] = []
+        self._tm: Matrix = IDENTITY
+        self._tlm: Matrix = IDENTITY
+
+    def new_state(self) -> GraphicsState:
+        return _TextState()
+
+    def operator(self, op: str, operands: list) -> None:
+        if op == "BT":
+            self._tm = self._tlm = IDENTITY
+        elif op == "Tm":
+            self._tm = self._tlm = tuple(float(v) for v in operands)
+        elif op == "Td":
+            self._move(*(float(v) for v in operands))
+        elif op == "TD":
+            tx, ty = (float(v) for v in operands)
+            self.gs.leading = -ty
+            self._move(tx, ty)
+        elif op == "TL":
+            self.gs.leading = float(operands[0])
+        elif op == "T*":
+            self._next_line()
+        elif op == "Tj":
+            self._emit(_decode(operands[0]))
+        elif op == "'":
+            self._next_line()
+            self._emit(_decode(operands[0]))
+        elif op == '"':
+            self._next_line()
+            self._emit(_decode(operands[2]))
+        elif op == "TJ":
+            self._emit("".join(_decode(v) for v in operands[0] if isinstance(v, pikepdf.String)))
+
+    def _move(self, tx: float, ty: float) -> None:
+        self._tm = self._tlm = multiply((1.0, 0.0, 0.0, 1.0, tx, ty), self._tlm)
+
+    def _next_line(self) -> None:
+        self._move(0.0, -self.gs.leading)
+
+    def _emit(self, text: str) -> None:
+        text = text.strip()
+        if text:
+            origin = self.to_mm(self._tm[4], self._tm[5])
+            self.runs.append(TextRun(self.page_index, text, origin))
+
+
+def read_text(pdf_path: Path) -> list[TextRun]:
+    """One run per Tj / ' / \" / TJ, origin in mm from each page's top-left (y down)."""
+    runs: list[TextRun] = []
+    with pikepdf.open(pdf_path) as pdf:
+        for index, page in enumerate(pdf.pages):
+            reader = _TextReader(page, index)
+            reader.walk()
+            runs.extend(reader.runs)
+    return runs
