@@ -2,6 +2,7 @@ import pytest
 from pdfgen import make_pdf, square_ops
 from shapely.affinity import rotate, translate
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 from seamripper.outlines import JoinError, Outline, chain_outlines, dedupe, join_at_dashes
 from seamripper.pdfpaths import Stroke, read_strokes
@@ -331,5 +332,30 @@ def test_join_at_dashes_closes_slit_where_dash_stops_short_of_the_sides():
     neck = Outline(0, Polygon([(0, 0), (40, 0), (40, 30), (0, 30)]), [((0, 30), (36, 30))])
     body = Polygon([(0, 30), (36, 30), (40, 30.8), (40, 90), (0, 90)])
     joined = join_at_dashes(moving=Outline(0, body, [((0, 30), (36, 30))]), fixed=neck)
-    assert len(joined.exterior.coords) - 1 == 4  # a clean 40 x 90 rectangle, no notch
-    assert joined.area == pytest.approx(3600, abs=0.01)
+    rectangle = Polygon([(0, 0), (40, 0), (40, 90), (0, 90)])
+    assert joined.symmetric_difference(rectangle).area < 0.01  # no notch left
+    assert joined.exterior.hausdorff_distance(rectangle.exterior) < 0.01
+
+
+@pytest.mark.parametrize(
+    "far_edge",
+    [
+        # a 1.5 mm wide, 10 mm deep slot in the bottom edge, 50 mm from the seam
+        [(40, 90), (20.75, 90), (20.75, 80), (19.25, 80), (19.25, 90), (0, 90)],
+        # a V-dart 1 mm wide at its mouth and 30 mm deep
+        [(40, 90), (20.5, 90), (20, 60), (19.5, 90), (0, 90)],
+    ],
+)
+def test_join_at_dashes_keeps_narrow_features_away_from_the_seam(far_edge):
+    neck = Outline(0, Polygon([(0, 0), (40, 0), (40, 30), (0, 30)]), [((0, 30), (40, 30))])
+    body = Polygon([(0, 30), (40, 30), *far_edge])
+    joined = join_at_dashes(moving=Outline(0, body, [((0, 30), (40, 30))]), fixed=neck)
+    raw = unary_union([neck.polygon, body])
+    assert joined.exterior.hausdorff_distance(raw.exterior) < 0.01
+
+
+def test_join_at_dashes_rejects_a_hole():
+    ring = Polygon([(0, 0), (40, 0), (40, 30), (0, 30)], [[(10, 5), (30, 5), (30, 15), (10, 15)]])
+    neck = Outline(0, ring, [((0, 30), (40, 30))])
+    with pytest.raises(JoinError, match="hole"):
+        join_at_dashes(moving=_body(), fixed=neck)

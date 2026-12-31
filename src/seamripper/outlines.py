@@ -16,7 +16,7 @@ from itertools import pairwise
 
 from shapely import make_valid
 from shapely.affinity import rotate, translate
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 from seamripper.pdfpaths import Stroke
@@ -31,9 +31,13 @@ _FRAME_FRACTION = 0.9
 _MIN_DASH_MM = 1.0  # shorter dashed edges (a self-closed dashed stroke) are ignored
 # Grow then shrink by this (mitred, so corners stay sharp) to close the seam of a join:
 # where a dash stops short of the solid sides, the parts bridge that gap differently and
-# leave a thin wedge (≤ ~1 mm wide on the real file) between them.
+# leave a thin wedge (≤ ~1 mm wide, ~4.5 mm long on the real file) between them.
 _SEAM_CLOSE_MM = 1.0
 _SEAM_MITRE_LIMIT = 10.0
+# The close may only add area within this distance of the dash line, so narrow notches
+# and darts elsewhere on the outline are kept exactly.
+_SEAM_CORRIDOR_MM = 8.0
+_SLIVER_HOLE_MM2 = 0.01  # zero-width holes left by overlay rounding along the seam
 _JOIN_AREA_REL_TOL = 0.005
 
 
@@ -302,10 +306,11 @@ def join_at_dashes(moving: Outline, fixed: Outline, len_tol_mm: float = 1.0) -> 
 
     `moving` is rotated and translated (never reflected) so that its dashed edge's
     midpoint and direction match `fixed`'s, with its interior on the far side of the
-    line; `fixed` keeps its printed position and orientation. The union is closed by a
-    mitred grow-and-shrink of `_SEAM_CLOSE_MM`, which also fills any gap narrower than
-    twice that elsewhere on the outline. Raises `JoinError` unless the result is one
-    polygon whose area matches the parts' within 0.5%.
+    line; `fixed` is not moved or rotated. Gaps along the seam (narrower than twice
+    `_SEAM_CLOSE_MM`) are filled, but only within `_SEAM_CORRIDOR_MM` of `fixed`'s dash
+    line; there the outline may move slightly, elsewhere both parts' outlines are kept
+    exactly. Raises `JoinError` unless the result is one polygon without holes whose area
+    matches the parts' within 0.5%.
     """
     a = _the_dash(moving, "moving")
     b = _the_dash(fixed, "fixed")
@@ -316,13 +321,18 @@ def join_at_dashes(moving: Outline, fixed: Outline, len_tol_mm: float = 1.0) -> 
     # interiors on opposite sides of the line ⇔ the parts don't overlap
     placed = min(candidates, key=lambda p: p.intersection(fixed.polygon).area)
 
+    raw = unary_union([placed, fixed.polygon]).buffer(0)
     style = {"join_style": "mitre", "mitre_limit": _SEAM_MITRE_LIMIT}
-    grown = unary_union(
-        [placed.buffer(_SEAM_CLOSE_MM, **style), fixed.polygon.buffer(_SEAM_CLOSE_MM, **style)]
-    )
-    joined = grown.buffer(-_SEAM_CLOSE_MM, **style)
+    closed = raw.buffer(_SEAM_CLOSE_MM, **style).buffer(-_SEAM_CLOSE_MM, **style)
+    corridor = LineString(b).buffer(_SEAM_CORRIDOR_MM)
+    joined = unary_union([raw, closed.difference(raw).intersection(corridor)]).buffer(0)
+    if isinstance(joined, Polygon):
+        holes = [h for h in joined.interiors if Polygon(h).area >= _SLIVER_HOLE_MM2]
+        joined = Polygon(joined.exterior, holes)
     if not isinstance(joined, Polygon):
         raise JoinError(f"joined parts form {joined.geom_type}, not one polygon")
+    if joined.interiors:
+        raise JoinError(f"joined parts enclose {len(joined.interiors)} hole(s)")
     expected = moving.polygon.area + fixed.polygon.area
     if abs(joined.area - expected) > _JOIN_AREA_REL_TOL * expected:
         raise JoinError(
