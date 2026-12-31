@@ -87,6 +87,10 @@ class BridgeError(Exception):
         )
 
     @classmethod
+    def save_failed(cls) -> "BridgeError":
+        return cls("usb_error", 502, "bobbin couldn't save the scan (its disk may be full).")
+
+    @classmethod
     def maybe_sent(cls) -> "BridgeError":
         return cls(
             "maybe_sent",

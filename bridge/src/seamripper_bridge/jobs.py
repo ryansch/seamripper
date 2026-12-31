@@ -115,6 +115,7 @@ class Jobs:
         self._last_scan_finished: float | None = None
         self._thread: threading.Thread | None = None
         self._stopping = False
+        self._started = False
 
     # Submitting
 
@@ -179,7 +180,10 @@ class Jobs:
             if job.state in _FINISHED and now - job.created_at > KEEP_S:
                 del self._jobs[job.id]
                 if job.kind == "scan":
-                    self._image(job.id).unlink(missing_ok=True)
+                    try:
+                        self._image(job.id).unlink(missing_ok=True)
+                    except OSError:
+                        log.exception("Couldn't delete the image of old scan %s", job.id)
 
     # Reading (memory only, never the cutter)
 
@@ -221,15 +225,27 @@ class Jobs:
     # The worker
 
     def start(self) -> None:
-        # Jobs live in memory, so images left from before a restart can never be asked for.
-        if self._scans.is_dir():
-            for leftover in self._scans.iterdir():
-                if leftover.is_file():
-                    leftover.unlink(missing_ok=True)
+        """Start the worker. Calling it again while it runs does nothing."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        if not self._started:
+            # Jobs live in memory, so images left from before a restart can never be asked for.
+            self._started = True
+            self._clear_scans()
         with self._lock:
             self._stopping = False
         self._thread = threading.Thread(target=self._loop, name="cutter-jobs", daemon=True)
         self._thread.start()
+
+    def _clear_scans(self) -> None:
+        if not self._scans.is_dir():
+            return
+        for leftover in self._scans.iterdir():
+            try:
+                if leftover.is_file():
+                    leftover.unlink(missing_ok=True)
+            except OSError:
+                log.exception("Couldn't delete leftover scan file %s", leftover)
 
     def stop(self) -> None:
         with self._lock:
@@ -269,7 +285,12 @@ class Jobs:
                 self._run_scan(job)
         except Exception:
             log.exception("Job %s failed unexpectedly", job.id)
-            self._finish(job, error=BridgeError.usb_error())
+        finally:
+            # A job always ends, even on KeyboardInterrupt or SystemExit (which carry on up).
+            with self._lock:
+                unfinished = job.state == "running"
+            if unfinished:
+                self._finish(job, error=BridgeError.usb_error())
 
     def _run_send(self, job: Job, data: bytes) -> None:
         try:
@@ -301,12 +322,24 @@ class Jobs:
             self._scans.mkdir(parents=True, exist_ok=True)
             write_png(tmp, result.width, result.height, result.rgb)
             os.replace(tmp, image)
+        except OSError:
+            log.exception("Couldn't save the image of scan %s", job.id)
+            self._remove_quietly(tmp)
+            self._finish(job, error=BridgeError.save_failed())
+            return
         except BaseException:
-            tmp.unlink(missing_ok=True)
+            self._remove_quietly(tmp)
             raise
         finally:
             result.rgb = bytearray()  # let the 133 MB go before the next job
         self._finish(job, reply=result.reply_text, width=result.width, height=result.height)
+
+    @staticmethod
+    def _remove_quietly(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            log.exception("Couldn't remove %s", path)
 
     def _finish(
         self,

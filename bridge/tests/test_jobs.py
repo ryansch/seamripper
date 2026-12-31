@@ -334,3 +334,70 @@ def test_worker_thread(tmp_path):
         assert rig.jobs.get(job.id).state == "done"
     finally:
         rig.jobs.stop()
+
+
+def test_start_twice_is_one_worker_and_clears_scans_once(tmp_path):
+    rig = Rig(tmp_path)
+    rig.jobs.start()
+    try:
+        first = rig.jobs._thread
+        scans = tmp_path / "scans"
+        scans.mkdir(exist_ok=True)
+        (scans / "keep.png").write_bytes(b"x")
+        rig.jobs.start()
+        assert rig.jobs._thread is first
+        assert (scans / "keep.png").exists()
+        assert [t.name for t in threading.enumerate()].count("cutter-jobs") == 1
+    finally:
+        rig.jobs.stop()
+    rig.jobs.start()  # a restart of the same object doesn't clear either
+    try:
+        assert (tmp_path / "scans" / "keep.png").exists()
+    finally:
+        rig.jobs.stop()
+
+
+def test_cleanup_failure_never_fails_a_submit(rig, monkeypatch, caplog):
+    scan = rig.jobs.submit_scan("12x12", 100, "ryan")
+    rig.jobs.run_once()
+    rig.clock.now += 86_401
+
+    def stuck(self, missing_ok=False):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr("pathlib.Path.unlink", stuck)
+    job = rig.jobs.submit_send(FCM, "m", "ryan", False)
+    assert job.state == "queued"
+    raises_code("not_found", rig.jobs.get, scan.id)
+    assert "Permission denied" in caplog.text
+
+
+def test_base_exception_still_ends_the_job(rig, monkeypatch):
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(rig.cutter, "send", interrupted)
+    job = rig.jobs.submit_send(FCM, "m", "ryan", False)
+    with pytest.raises(KeyboardInterrupt):
+        rig.jobs.run_once()
+    body = check(rig.jobs.get(job.id))
+    assert body["state"] == "failed"
+    assert body["error"]["error"] == "usb_error"
+    assert not rig.jobs.busy()
+
+
+def test_scan_that_cant_be_saved(rig, monkeypatch, tmp_path):
+    def full_disk(path, *args):
+        open(path, "wb").close()
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("seamripper_bridge.jobs.write_png", full_disk)
+    job = rig.jobs.submit_scan("12x12", 100, "ryan")
+    rig.jobs.run_once()
+    body = check(rig.jobs.get(job.id))
+    assert body["state"] == "failed"
+    assert body["error"] == {
+        "error": "usb_error",
+        "message": "bobbin couldn't save the scan (its disk may be full).",
+    }
+    assert list((tmp_path / "scans").iterdir()) == []
