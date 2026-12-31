@@ -47,6 +47,7 @@ class Outline:
     polygon: Polygon
     dashed_edges: list[Edge] = field(default_factory=list)
     page_overlap: float = 0.0  # mm² of the bbox lying on the page (used by `dedupe`)
+    sources: list[tuple[Point, ...]] = field(default_factory=list)  # strokes' points it came from
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,7 @@ def chain_outlines(
             _wholly_on_page(src, page_size_mm) for src in sources
         ):
             overlap = _page_overlap(polygon, page_size_mm)
-            outlines.append(Outline(page, polygon, dashed_edges, overlap))
+            outlines.append(Outline(page, polygon, dashed_edges, overlap, list(sources)))
     return outlines
 
 

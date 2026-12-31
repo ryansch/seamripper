@@ -180,6 +180,7 @@ def test_two_pieces_on_one_page():
     outlines = chain_outlines(a + b, PAGE)
 
     assert len(outlines) == 2
+    assert sorted(len(o.sources) for o in outlines) == [1, 3]  # the strokes each came from
 
 
 def test_loop_centred_off_page_but_with_a_stroke_wholly_on_page_is_kept():
