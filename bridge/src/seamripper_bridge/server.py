@@ -29,8 +29,9 @@ CONTRACT = "1"
 NAME_MAX = 80
 SCAN_REQUEST_MAX = 64 * 1024
 IMAGE_CHUNK = 1024 * 1024
-# A refused body is read and thrown away (so the client sees our answer, not a reset) up to this.
-DRAIN_MAX = 64 * 1024 * 1024
+# A refused body is read and thrown away (so the client sees our answer, not a reset) up to
+# this, just above the send limit; anything bigger is answered and the connection closed.
+DRAIN_MAX = 9 * 1024 * 1024
 _DRAIN_CHUNK = 64 * 1024
 
 
@@ -210,12 +211,22 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def send_error(self, code, message=None, explain=None):
-        # Requests http.server can't parse at all: still answer in the contract's error shape.
+        # Requests http.server can't parse at all (its 400, 414, 431, 505...): answer 400
+        # bad_request in the contract's error shape, so status and code always agree.
         self.close_connection = True
         self._laptop = None
         self._unread = 0
-        error = "not_found" if code == 404 else "bad_request"
-        self._send_json(code, {"error": error, "message": "bobbin couldn't read that request."})
+        if code == 404:
+            self._send_json(404, BridgeError.not_found().to_body())
+            return
+        self._send_json(
+            400, {"error": "bad_request", "message": "bobbin couldn't read that request."}
+        )
+
+    def handle_expect_100(self) -> bool:
+        # No "100 Continue": a client that waits for it gets our 401 or 413 before uploading,
+        # and one that's allowed sends its body after its own short wait.
+        return True
 
     def _path_only(self) -> str:
         return _printable(_split(getattr(self, "path", ""))[0])

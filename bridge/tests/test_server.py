@@ -349,7 +349,8 @@ def test_too_large_is_refused_before_reading(bridge):
 
 
 def test_too_large_with_the_whole_body_sent(bridge):
-    status, body = bridge.send(b"#FCM" + b"x" * (9 * 1024 * 1024))
+    # Over the 8 MiB limit but within the 9 MiB the server reads and throws away.
+    status, body = bridge.send(b"#FCM" + b"x" * (8 * 1024 * 1024))
     check("POST", "/v1/sends", status, body)
     assert (status, body["error"]) == (413, "too_large")
 
@@ -502,6 +503,55 @@ def test_an_unparseable_target_is_still_a_json_answer(bridge):
         body = json.loads(resp.read())
     check("GET", "/v1/sends/{id}", resp.status, body)
     assert (resp.status, body["error"]) == (404, "not_found")
+
+
+def raw_exchange(bridge, request: bytes):
+    with socket.create_connection(("127.0.0.1", bridge.port), timeout=10) as sock:
+        sock.sendall(request)
+        resp = http.client.HTTPResponse(sock)
+        resp.begin()
+        return resp.status, json.loads(resp.read())
+
+
+@pytest.mark.parametrize(
+    "request_bytes",
+    [
+        b"GET /" + b"a" * 70_000 + b" HTTP/1.1\r\n\r\n",  # stdlib: 414
+        b"GET /v1/health HTTP/1.1\r\n" + b"X: y\r\n" * 150 + b"\r\n",  # stdlib: 431
+        b"GET /v1/health HTTP/2.0\r\n\r\n",  # stdlib: 505
+        b"NONSENSE\r\n\r\n",  # stdlib: 400
+    ],
+)
+def test_requests_http_server_rejects_are_bad_requests(bridge, request_bytes):
+    status, body = raw_exchange(bridge, request_bytes)
+    check("POST", "/v1/sends", status, body)
+    assert (status, body["error"]) == (400, "bad_request")
+
+
+def expect_continue(bridge, headers: str) -> bytes:
+    """Send headers with Expect: 100-continue and no body; return the first answer line."""
+    with socket.create_connection(("127.0.0.1", bridge.port), timeout=10) as sock:
+        sock.sendall(
+            (
+                "POST /v1/sends HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n"
+                f"Seamripper-Name: big\r\n{headers}\r\n"
+            ).encode()
+        )
+        reader = sock.makefile("rb")
+        status_line = reader.readline()
+        while reader.readline() not in (b"\r\n", b""):
+            pass
+        return status_line
+
+
+def test_expect_continue_gets_the_refusal_before_the_upload(bridge):
+    line = expect_continue(bridge, f"Content-Length: {9 * 1024 * 1024}\r\n")
+    assert line.startswith(b"HTTP/1.1 401 "), line
+    line = expect_continue(
+        bridge,
+        f"Authorization: Bearer {bridge.token}\r\nContent-Length: {9 * 1024 * 1024}\r\n",
+    )
+    assert line.startswith(b"HTTP/1.1 413 "), line
 
 
 def test_head_gets_no_body(bridge):
