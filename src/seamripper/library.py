@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -31,6 +32,7 @@ DEFAULT_LIBRARY = Path.home() / "Documents" / "seamripper" / "Library"
 MODES = ("cut", "trace")
 _PREVIEW_GAP = 10.0  # mm between pieces in preview.svg
 _PREVIEW_TEXT = 6.0  # mm font size for preview labels
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _PATH_D = re.compile(r'<path\b[^>]*\bd="([^"]*)"')
 
 
@@ -54,6 +56,16 @@ class LibraryPiece:
 def _normalised(poly: Polygon) -> Polygon:
     minx, miny, _, _ = poly.bounds
     return translate(poly, -minx, -miny)
+
+
+def _allowance(value, where: str) -> float:
+    """A stored allowance: a finite number, 0 or more."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise LibraryError(f"{where} has a bad seam allowance {value!r}")
+    mm = float(value)
+    if not math.isfinite(mm) or mm < 0:
+        raise LibraryError(f"{where} has a bad seam allowance {value!r}")
+    return mm
 
 
 def _entry(piece: LibraryPiece) -> dict:
@@ -147,7 +159,7 @@ def _load_pattern(folder: Path) -> tuple[dict, list[LibraryPiece]]:
                     name=str(entry["name"]),
                     cut_count=int(entry["cut_count"]),
                     mode=str(entry["mode"]),
-                    allowance_mm=float(entry["allowance_mm"]),
+                    allowance_mm=_allowance(entry["allowance_mm"], str(entry["id"])),
                     page=int(entry["page"]),
                     polygon=parse_path_d(match.group(1)),
                 )
@@ -170,6 +182,11 @@ def _pattern_folders(root: Path) -> list[Path]:
 
 def save_pattern(root: Path, pattern: ImportedPattern) -> list[LibraryPiece]:
     """Write (or replace) one pattern's folder. Keeps allowance and mode for surviving ids."""
+    if not _SLUG.match(pattern.slug):
+        raise LibraryError(
+            f'"{pattern.slug}" is not a valid pattern name '
+            "(lowercase letters, digits, '.', '_' and '-', starting with a letter or digit)"
+        )
     root.mkdir(parents=True, exist_ok=True)
     final = root / pattern.slug
     previous: dict[str, dict] = {}
@@ -188,7 +205,7 @@ def save_pattern(root: Path, pattern: ImportedPattern) -> list[LibraryPiece]:
                 name=p.name,
                 cut_count=p.cut_count,
                 mode=old["mode"] if old.get("mode") in MODES else p.mode,
-                allowance_mm=float(old.get("allowance_mm", 0.0)),
+                allowance_mm=_allowance(old["allowance_mm"], pid) if "allowance_mm" in old else 0.0,
                 page=p.page,
                 polygon=_normalised(p.polygon),
             )
@@ -285,7 +302,7 @@ def _update(root: Path, queries: list[str], field: str, value) -> list[LibraryPi
 
 def set_allowance(root: Path, queries: list[str], mm: float) -> list[LibraryPiece]:
     mm = float(mm)
-    if not mm >= 0:
+    if not math.isfinite(mm) or mm < 0:
         raise LibraryError(f"seam allowance must be 0 or more, not {fmt_mm(mm)} mm")
     return _update(root, queries, "allowance_mm", mm)
 

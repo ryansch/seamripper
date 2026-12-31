@@ -208,3 +208,59 @@ def test_malformed_pattern_json(lib):
     (lib / "letter-goose" / "pattern.json").write_text("{not json")
     with pytest.raises(LibraryError):
         load_all(lib)
+
+
+@pytest.mark.parametrize("slug", ["..", ".", "a/b", "../x", "", ".hidden", "Goose", "a b"])
+def test_bad_slug_rejected(tmp_path, goose, slug):
+    root = tmp_path / "Library"
+    with pytest.raises(LibraryError, match="not a valid pattern name"):
+        save_pattern(root, dataclasses.replace(goose, slug=slug))
+    assert not root.exists() or not list(root.iterdir())
+
+
+@pytest.mark.parametrize("mm", [float("inf"), float("-inf"), float("nan")])
+def test_non_finite_allowance_rejected(lib, mm):
+    with pytest.raises(LibraryError):
+        set_allowance(lib, ["2a"], mm)
+
+
+def _corrupt_allowance(lib, value):
+    path = lib / "letter-goose" / "pattern.json"
+    data = json.loads(path.read_text())
+    data["pieces"][0]["allowance_mm"] = value
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("value", ["5", -1, None, True, [1]])
+def test_bad_stored_allowance_on_load(lib, value):
+    _corrupt_allowance(lib, value)
+    with pytest.raises(LibraryError, match="seam allowance"):
+        load_all(lib)
+
+
+def test_non_finite_stored_allowance_on_load(lib):
+    path = lib / "letter-goose" / "pattern.json"
+    path.write_text(path.read_text().replace('"allowance_mm": 0.0', '"allowance_mm": Infinity', 1))
+    with pytest.raises(LibraryError, match="seam allowance"):
+        load_all(lib)
+
+
+@pytest.mark.parametrize("value", ["x", -2])
+def test_bad_stored_allowance_on_reimport(lib, goose, value):
+    _corrupt_allowance(lib, value)
+    with pytest.raises(LibraryError, match="seam allowance"):
+        save_pattern(lib, goose)
+
+
+def test_failed_resave_keeps_old_pattern(lib, goose, monkeypatch):
+    set_allowance(lib, ["15in/1-body"], 3)
+    before = [(p.id, p.allowance_mm) for p in load_all(lib)]
+
+    def boom(poly):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr("seamripper.library.piece_svg", boom)
+    with pytest.raises(RuntimeError):
+        save_pattern(lib, goose)
+    assert [(p.id, p.allowance_mm) for p in load_all(lib)] == before
+    assert [c.name for c in lib.iterdir()] == ["letter-goose"]
