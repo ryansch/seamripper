@@ -26,7 +26,6 @@ Edge = tuple[Point, Point]
 
 _MAX_SEARCH_STEPS = 10_000  # backtracking budget per starting stroke
 _RECT_FILL = 0.98  # polygon area / bbox area at or above this → axis-aligned rectangle
-_SQUARE_REL_TOL = 0.02  # |w - h| within this fraction of the larger side → square
 _FRAME_FRACTION = 0.9
 _MIN_DASH_MM = 1.0  # shorter dashed edges (a self-closed dashed stroke) are ignored
 # Grow then shrink by this (mitred, so corners stay sharp) to close the seam of a join:
@@ -39,6 +38,13 @@ _SEAM_MITRE_LIMIT = 10.0
 _SEAM_CORRIDOR_MM = 8.0
 _SLIVER_HOLE_MM2 = 0.01  # zero-width holes left by overlay rounding along the seam
 _JOIN_AREA_REL_TOL = 0.005
+# A loop that crosses itself keeps only its largest part. Dropping the rest is silent
+# only when it is a tick loop: under this fraction of the kept area and under this area.
+_SILENT_DROP_REL = 0.01
+_SILENT_DROP_MM2 = 5.0
+# Squares this size (1 cm, 1 inch, 2 cm, 2 inch), within the tolerance, are test squares.
+_TEST_SQUARE_SIDES_MM = (10.0, 25.4, 20.0, 50.8)
+_TEST_SQUARE_TOL_MM = 0.5
 
 
 @dataclass
@@ -48,6 +54,8 @@ class Outline:
     dashed_edges: list[Edge] = field(default_factory=list)
     page_overlap: float = 0.0  # mm² of the bbox lying on the page (used by `dedupe`)
     sources: list[tuple[Point, ...]] = field(default_factory=list)  # strokes' points it came from
+    # mm² lost when a loop crossing itself was cut down to its largest part (0 for tick loops)
+    dropped_area_mm2: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -85,14 +93,17 @@ def chain_outlines(
 
     outlines = []
     for points, dashed_edges, sources in loops:
-        polygon = _polygon(points)
-        if polygon is None or not _keep(polygon, page_size_mm, min_size_mm):
+        made = _polygon(points)
+        if made is None:
+            continue
+        polygon, dropped = made
+        if not _keep(polygon, page_size_mm, min_size_mm):
             continue
         if _centre_on_page(polygon, page_size_mm) or any(
             _wholly_on_page(src, page_size_mm) for src in sources
         ):
             overlap = _page_overlap(polygon, page_size_mm)
-            outlines.append(Outline(page, polygon, dashed_edges, overlap, list(sources)))
+            outlines.append(Outline(page, polygon, dashed_edges, overlap, list(sources), dropped))
     return outlines
 
 
@@ -193,54 +204,58 @@ def _chain(
 def _search(start: int, candidates, used: set[int]) -> list[tuple[int, int]] | None:
     """Depth-first search for a cycle of strokes starting at `start` (entered at end 0).
 
-    Returns [(stroke index, entry end)], or None.
+    Returns [(stroke index, entry end)], or None. Iterative (an explicit stack of
+    candidate iterators), so outlines drawn as thousands of segments don't recurse that
+    deep. Each stroke stepped onto costs one step of the budget; once it is spent, no
+    further stroke is stepped onto, but candidates already reached may still close.
     """
     head = (start, 0)
-    path = [(start, 0)]
+    path = [head]
     on_path = {start}
-    steps = 0
-
-    def extend() -> bool:
-        nonlocal steps
-        steps += 1
-        if steps > _MAX_SEARCH_STEPS:
-            return False
-        i, entry = path[-1]
-        tail = (i, 1 - entry)
-        for nxt in candidates[tail]:
+    steps = 1
+    stack = [iter(candidates[(start, 1)])]
+    while stack:
+        for nxt in stack[-1]:
             if nxt == head and len(path) >= 2:
-                return True
+                return path
             j = nxt[0]
             if j in on_path or j in used:
                 continue
+            steps += 1
+            if steps > _MAX_SEARCH_STEPS:
+                continue
             path.append(nxt)
             on_path.add(j)
-            if extend():
-                return True
-            path.pop()
-            on_path.discard(j)
-        return False
-
-    return path if extend() else None
+            stack.append(iter(candidates[(j, 1 - nxt[1])]))
+            break
+        else:
+            stack.pop()
+            on_path.discard(path.pop()[0])
+    return None
 
 
 def _length(points) -> float:
     return sum(_dist(a, b) for a, b in pairwise(points))
 
 
-def _polygon(points: list[Point]) -> Polygon | None:
+def _polygon(points: list[Point]) -> tuple[Polygon, float] | None:
+    """The loop as a polygon, and the area dropped to make it valid (0 for tick loops)."""
     if len(points) < 3:
         return None
     polygon = Polygon(points)
+    dropped = 0.0
     if not polygon.is_valid:
         fixed = make_valid(polygon)
         parts = [g for g in getattr(fixed, "geoms", [fixed]) if isinstance(g, Polygon)]
         if not parts:
             return None
         polygon = max(parts, key=lambda g: g.area)
+        dropped = sum(g.area for g in parts) - polygon.area
+        if dropped < _SILENT_DROP_REL * polygon.area and dropped < _SILENT_DROP_MM2:
+            dropped = 0.0
     if polygon.is_empty or polygon.area <= 0:
         return None
-    return polygon
+    return polygon, dropped
 
 
 def _keep(polygon: Polygon, page_size: tuple[float, float], min_size: float) -> bool:
@@ -249,11 +264,18 @@ def _keep(polygon: Polygon, page_size: tuple[float, float], min_size: float) -> 
     if w < min_size and h < min_size:
         return False  # notches, ticks, letters, small test squares
     rectangle = polygon.area >= _RECT_FILL * w * h
-    if rectangle and abs(w - h) <= _SQUARE_REL_TOL * max(w, h):
+    if rectangle and _test_square_size(w, h):
         return False  # test square
     page_w, page_h = page_size
     frame = rectangle and w >= _FRAME_FRACTION * page_w and h >= _FRAME_FRACTION * page_h
     return not frame
+
+
+def _test_square_size(w: float, h: float) -> bool:
+    return any(
+        abs(w - side) <= _TEST_SQUARE_TOL_MM and abs(h - side) <= _TEST_SQUARE_TOL_MM
+        for side in _TEST_SQUARE_SIDES_MM
+    )
 
 
 def _centre_on_page(polygon: Polygon, page_size: tuple[float, float]) -> bool:

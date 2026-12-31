@@ -1,3 +1,5 @@
+import math
+
 import pytest
 from pdfgen import make_pdf, square_ops
 from shapely.affinity import rotate, translate
@@ -130,10 +132,19 @@ def test_test_square_from_re_is_dropped(tmp_path):
     assert chain_outlines(strokes, PAGE) == []
 
 
-def test_large_axis_aligned_square_is_dropped():
-    strokes = [_s((20, 20), (80, 20), (80, 80), (20, 80), closed=True)]
+@pytest.mark.parametrize("side", [20.0, 25.4, 50.8, 50.4])
+def test_standard_test_square_is_dropped(side):
+    strokes = [_s((20, 20), (20 + side, 20), (20 + side, 20 + side), (20, 20 + side), closed=True)]
 
     assert chain_outlines(strokes, PAGE) == []
+
+
+@pytest.mark.parametrize("side", [30.0, 60.0])
+def test_square_of_another_size_is_kept(side):
+    # Only squares the size of a 1 cm / 1 inch / 2 cm / 2 inch test square are dropped.
+    strokes = [_s((20, 20), (20 + side, 20), (20 + side, 20 + side), (20, 20 + side), closed=True)]
+
+    assert len(chain_outlines(strokes, PAGE)) == 1
 
 
 def test_non_square_rectangle_is_kept():
@@ -360,3 +371,44 @@ def test_join_at_dashes_rejects_a_hole():
     neck = Outline(0, ring, [((0, 30), (40, 30))])
     with pytest.raises(JoinError, match="hole"):
         join_at_dashes(moving=_body(), fixed=neck)
+
+
+def test_figure_eight_records_the_dropped_lobe():
+    # Crosses itself at (46.67, 46.67): a 533 mm² lobe and a 2133 mm² lobe.
+    strokes = [_s((20, 20), (100, 100), (100, 20), (20, 60), closed=True)]
+
+    (outline,) = chain_outlines(strokes, PAGE)
+
+    assert outline.polygon.area == pytest.approx(2133.3, abs=0.5)
+    assert outline.dropped_area_mm2 == pytest.approx(533.3, abs=0.5)
+
+
+def test_tiny_crossing_loop_is_fixed_silently():
+    # A 40 x 60 mm loop whose last corner overshoots, leaving a 1 x 1 mm crossing loop.
+    strokes = [_s((20, 20), (60, 20), (60, 80), (19, 80), (19, 81), (20, 81), closed=True)]
+
+    (outline,) = chain_outlines(strokes, PAGE)
+
+    assert outline.polygon.area == pytest.approx(40 * 60)
+    assert outline.dropped_area_mm2 == 0.0
+
+
+def test_simple_outline_drops_nothing():
+    (outline,) = chain_outlines([_s((20, 20), (80, 20), (50, 80), closed=True)], PAGE)
+
+    assert outline.dropped_area_mm2 == 0.0
+
+
+def test_ring_of_many_separate_segments_chains_without_recursion_error():
+    n = 1500
+    r = 300.0
+    ring = [
+        (400 + r * math.cos(2 * math.pi * k / n), 400 + r * math.sin(2 * math.pi * k / n))
+        for k in range(n)
+    ]
+    strokes = [_s(ring[k], ring[(k + 1) % n]) for k in range(n)]
+
+    outlines = chain_outlines(strokes, (800.0, 800.0))
+
+    assert len(outlines) == 1
+    assert outlines[0].polygon.area == pytest.approx(math.pi * r * r, rel=0.001)
