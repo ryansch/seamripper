@@ -344,3 +344,41 @@ def test_setup_replaces_a_damaged_config(config, capsys):
     with FakeBridge() as fake:
         assert main(["cutter", "setup", "--url", fake.url, "--token", fake.token]) == 0
     assert settings.load(config) == Settings(fake.url, fake.token)
+
+
+def _interrupt(self, job, timeout_s, poll_s=0.5, on_poll=None):
+    raise KeyboardInterrupt
+
+
+def test_ctrl_c_while_sending(bridge, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("seamripper.bridge_client.BridgeClient.wait", _interrupt)
+    fcm = tmp_path / "a.fcm"
+    fcm.write_bytes(FCM)
+    assert main(["send", str(fcm)]) == 130
+    assert capsys.readouterr().err == (
+        "Stopped waiting. The cutter may still get that mat; "
+        "check its screen before sending it again.\n"
+    )
+
+
+def test_ctrl_c_while_scanning(bridge, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("seamripper.bridge_client.BridgeClient.wait", _interrupt)
+    out = tmp_path / "o.png"
+    assert main(["scan", "--mat", "12x12", "--out", str(out)]) == 130
+    assert capsys.readouterr().err == "Stopped waiting. The scan may still finish on the cutter.\n"
+    assert not out.exists()
+
+
+def test_setup_blank_token_saves_nothing(config, capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", _Tty("  \n"))
+    assert main(["cutter", "setup", "--url", "http://10.0.0.5:8125"]) == 2
+    assert capsys.readouterr().err == (
+        'seamripper: Setup needs the token from "seamripper-bridge add-laptop".\n'
+    )
+    assert not config.exists()
+
+
+def test_bridge_help_points_setup_at_url(capsys):
+    with pytest.raises(SystemExit):
+        main(["cutter", "--help"])
+    assert "setup uses --url" in " ".join(capsys.readouterr().out.split())

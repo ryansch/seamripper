@@ -28,6 +28,7 @@ POLL_S = 0.5
 SEND_WAIT_S = 120
 SCAN_WAIT_S = 300
 SETUP_HINT = 'Run "seamripper cutter setup".'
+INTERRUPTED = 130  # the shell's exit code for Ctrl-C
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,7 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "--bridge",
             metavar="URL",
-            help="cutter bridge address for this run (default: the saved one)",
+            help="cutter bridge address for this run (default: the saved one); "
+            "setup uses --url instead",
         )
         return sub
 
@@ -324,6 +326,8 @@ def setup_cutter(url: str | None, token: str | None) -> int:
             token = input('Token from "seamripper-bridge add-laptop": ').strip()
     except EOFError as e:
         raise _Stop(f"setup needs a bridge address and a token. {SETUP_HINT}") from e
+    if not token:
+        raise _Stop('Setup needs the token from "seamripper-bridge add-laptop".')
     new = settings.Settings(url, token)
     path = settings.CONFIG_PATH
     try:
@@ -371,7 +375,15 @@ def send_file(path: Path, name: str | None, force: bool, bridge: str | None) -> 
             print("Not sent.")
             return 1
         job = client.start_send(data, name, force=True)
-    client.wait(job, SEND_WAIT_S, poll_s=POLL_S)
+    try:
+        client.wait(job, SEND_WAIT_S, poll_s=POLL_S)
+    except KeyboardInterrupt:
+        print(
+            "Stopped waiting. The cutter may still get that mat; "
+            "check its screen before sending it again.",
+            file=sys.stderr,
+        )
+        return INTERRUPTED
     print(f'sent "{name}" to the cutter — press Start on the machine')
     return 0
 
@@ -380,7 +392,12 @@ def scan_mat(mat: str, dpi: int, out: Path, bridge: str | None) -> int:
     client = _client(bridge)
     _check_folder(out.parent)
     print(f"Scanning the {mat} mat at {dpi} dpi…", flush=True)
-    job = client.wait(client.start_scan(mat, dpi), SCAN_WAIT_S, poll_s=POLL_S)
+    job = client.start_scan(mat, dpi)
+    try:
+        job = client.wait(job, SCAN_WAIT_S, poll_s=POLL_S)
+    except KeyboardInterrupt:
+        print("Stopped waiting. The scan may still finish on the cutter.", file=sys.stderr)
+        return INTERRUPTED
     try:
         client.save_scan(job["id"], out)
     except OSError as e:  # BridgeError isn't an OSError: only the file write lands here
