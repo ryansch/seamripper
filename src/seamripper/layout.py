@@ -73,11 +73,19 @@ def _rotated(poly: Polygon) -> Polygon:
     return _normalised(affine_transform(poly, [0, -1, 1, 0, 0, 0]))
 
 
-def _copies(piece: LibraryPiece) -> list[_Copy]:
-    base = piece.polygon
+def cut_outline(piece: LibraryPiece) -> Polygon:
+    """The line the cutter follows: the piece grown by its seam allowance (round corners).
+
+    Only the outer boundary is kept: where the allowance closes a narrow opening it
+    would enclose a hole, and that hole must not be cut out.
+    """
     if piece.allowance_mm > 0:
-        base = base.buffer(piece.allowance_mm, join_style="round")
-    base = _normalised(base)
+        return Polygon(piece.polygon.buffer(piece.allowance_mm, join_style="round").exterior)
+    return piece.polygon
+
+
+def _copies(piece: LibraryPiece) -> list[_Copy]:
+    base = _normalised(cut_outline(piece))
     out = []
     for n in range(1, piece.cut_count + 1):
         mirrored = n == 2

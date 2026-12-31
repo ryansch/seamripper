@@ -5,7 +5,7 @@ import pytest
 from shapely.affinity import rotate, scale, translate
 from shapely.geometry import Polygon, box
 
-from seamripper.layout import MATS, DoesNotFit, Placed, layout, mat_svg
+from seamripper.layout import MATS, DoesNotFit, Placed, cut_outline, layout, mat_svg
 from seamripper.library import LibraryPiece
 
 
@@ -235,3 +235,38 @@ def test_turn_is_a_rotation_not_a_reflection():
     flipped = scale(ell, xfact=-1, origin="center")
     assert any(got.equals(norm(rotate(ell, a, origin="center"))) for a in (90, -90))
     assert not any(got.equals(norm(rotate(flipped, a, origin="center"))) for a in (90, -90))
+
+
+# A 60 x 60 mm C (10 mm walls round a 40 x 40 mm cavity) whose mouth is 4 mm wide:
+# a 5 mm allowance closes the mouth and would leave the cavity as a hole.
+C_SHAPE = Polygon(
+    [
+        (0, 0),
+        (60, 0),
+        (60, 28),
+        (50, 28),
+        (50, 10),
+        (10, 10),
+        (10, 50),
+        (50, 50),
+        (50, 32),
+        (60, 32),
+        (60, 60),
+        (0, 60),
+    ]
+)
+
+
+def test_allowance_never_opens_a_hole_in_the_cut_line():
+    assert C_SHAPE.buffer(5, join_style="round").interiors  # the hole this guards against
+
+    cut = cut_outline(_piece(C_SHAPE, allowance=5))
+
+    assert list(cut.interiors) == []
+    assert cut.exterior.equals(C_SHAPE.buffer(5, join_style="round").exterior)
+    (placed,) = layout([_piece(C_SHAPE, allowance=5)], "12x12")
+    assert [list(p.polygon.interiors) for p in placed] == [[]]
+
+
+def test_cut_outline_without_allowance_is_the_piece():
+    assert cut_outline(_piece(C_SHAPE)) is C_SHAPE

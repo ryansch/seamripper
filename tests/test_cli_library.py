@@ -5,7 +5,7 @@ import pytest
 from goosegen import make_goose_pdf, square_pair, text
 from pdfgen import make_pdf
 
-from seamripper import library
+from seamripper import cli, library
 from seamripper.cli import build_parser, default_slug, main
 
 BODY = "goose/15in/1-body"
@@ -347,3 +347,21 @@ def test_library_json_untouched_by_cut(imported, tmp_path, capsys):
     before = json.loads((imported / "goose" / "pattern.json").read_text())
     cut(capsys, imported, tmp_path / "g.svg", "15in")
     assert json.loads((imported / "goose" / "pattern.json").read_text()) == before
+
+
+def test_pieces_size_ignores_holes_opened_by_allowance(tmp_path, capsys, monkeypatch):
+    # The size column comes from the same cut outline as the layout.
+    calls = []
+    real = cli.cut_outline
+
+    def spy(piece):
+        calls.append(piece.id)
+        return real(piece)
+
+    monkeypatch.setattr(cli, "cut_outline", spy)
+    lib = tmp_path / "Library"
+    assert main(["import", str(make_goose_pdf(tmp_path / "g.pdf")), "--library", str(lib)]) == 0
+    capsys.readouterr()
+    calls.clear()
+    assert main(["pieces", "body", "--library", str(lib)]) == 0
+    assert calls == ["g/15in/1-body"]

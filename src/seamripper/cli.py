@@ -11,7 +11,7 @@ import pikepdf
 from seamripper import library
 from seamripper.calibration import calibration_svg
 from seamripper.jobuko import PatternError, read_pattern
-from seamripper.layout import MATS, DoesNotFit, layout, mat_svg
+from seamripper.layout import MATS, DoesNotFit, cut_outline, layout, mat_svg
 from seamripper.library import LibraryError, LibraryPiece
 from seamripper.testsquare import TestSquareError
 from seamripper.units import fmt_mm
@@ -119,10 +119,7 @@ def _allowance(piece: LibraryPiece) -> str:
 
 def _dims(piece: LibraryPiece) -> str:
     """The piece's size as it will be cut: after its seam allowance."""
-    poly = piece.polygon
-    if piece.allowance_mm > 0:
-        poly = poly.buffer(piece.allowance_mm, join_style="round")
-    minx, miny, maxx, maxy = poly.bounds
+    minx, miny, maxx, maxy = cut_outline(piece).bounds
     return f"{fmt_mm(maxx - minx)} x {fmt_mm(maxy - miny)} mm"
 
 
