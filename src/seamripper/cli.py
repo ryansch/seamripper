@@ -273,11 +273,13 @@ def cut(queries: list[str], mat: str, out: Path, root: Path) -> int:
     return 0
 
 
-def _load_settings() -> settings.Settings:
+def _load_settings(damaged_ok: bool = False) -> settings.Settings:
     path = settings.CONFIG_PATH
     try:
         return settings.load(path)
     except tomllib.TOMLDecodeError as e:
+        if damaged_ok:
+            return settings.Settings()
         raise _Stop(f"The cutter settings file is damaged: {path}. {SETUP_HINT}") from e
     except OSError as e:
         raise _Stop(f"cannot read {e.filename or path}: {e.strerror or e}") from e
@@ -314,7 +316,7 @@ def show_cutter(bridge: str | None) -> int:
 
 
 def setup_cutter(url: str | None, token: str | None) -> int:
-    current = _load_settings()
+    current = _load_settings(damaged_ok=True)  # setup is how a damaged file gets replaced
     try:
         if url is None:
             url = input(f"Bridge address [{current.bridge_url}]: ").strip() or current.bridge_url

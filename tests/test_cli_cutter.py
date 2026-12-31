@@ -336,3 +336,11 @@ def test_calibrate_works_with_no_config(config, tmp_path):
     assert not config.exists()
     assert main(["calibrate", "--out", str(tmp_path / "x.svg")]) == 0
     assert not config.exists()
+
+
+def test_setup_replaces_a_damaged_config(config, capsys):
+    config.parent.mkdir(parents=True)
+    config.write_text("bridge_url = [\n")
+    with FakeBridge() as fake:
+        assert main(["cutter", "setup", "--url", fake.url, "--token", fake.token]) == 0
+    assert settings.load(config) == Settings(fake.url, fake.token)
