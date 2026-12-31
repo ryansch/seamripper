@@ -178,3 +178,36 @@ def test_label_whitespace_is_normalised():
     sq = ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0))
     (check,) = check_page(0, [Stroke(0, sq, False, True)], [TextRun(0, "1  x  1 cm", (12.0, 15.0))])
     assert check.label == "1 x 1 cm"
+
+
+def _rect(w, h):
+    return ((10.0, 10.0), (10.0 + w, 10.0), (10.0 + w, 10.0 + h), (10.0, 10.0 + h))
+
+
+def test_square_stretched_along_one_axis_fails():
+    runs = [TextRun(0, "2cmx2cm", (15.0, 15.0))]
+    with pytest.raises(TestSquareError, match="measures 20.15 mm, expected 20.00 mm"):
+        check_page(0, [Stroke(0, _rect(20.0, 20.15), False, True)], runs)
+
+
+def test_measured_size_is_the_side_furthest_off():
+    runs = [TextRun(0, "2cmx2cm", (15.0, 15.0))]
+    (check,) = check_page(0, [Stroke(0, _rect(19.95, 20.08), False, True)], runs)
+    assert check.measured_mm == pytest.approx(20.08)
+
+
+def test_square_returning_to_start_without_h_is_closed(tmp_path):
+    x, y, s = mm(50), H - mm(70), mm(20)
+    ops = f"{x} {y} m {x + s} {y} l {x + s} {y + s} l {x} {y + s} l {x} {y} l S\n"
+    strokes, runs = _page(tmp_path, ops + _text(53, 61, "2cmx2cm"))
+    assert not strokes[0].closed and len(strokes[0].points) == 5
+    (check,) = check_page(0, strokes, runs)
+    assert check.measured_mm == pytest.approx(20.0, abs=0.01)
+
+
+def test_multiplication_sign_label(tmp_path):
+    assert parse_square_label("1 × 1 cm") == pytest.approx(10.0)
+    assert parse_square_label("2cm×2cm") == pytest.approx(20.0)
+    strokes, runs = _page(tmp_path, square_ops(50, 50, 10) + _text(52, 56, "1 × 1 cm"))
+    (check,) = check_page(0, strokes, runs)
+    assert check.label == "1 × 1 cm"

@@ -14,16 +14,16 @@ from seamripper.pdfpaths import Stroke, TextRun
 SIDE_EQUAL_TOL_MM = 0.5  # a candidate square's sides agree within this
 AXIS_TOL_MM = 0.2  # an edge's off-axis drift allowed for "axis-aligned"
 NEARBY_MM = 5.0  # a label's square contains it or has an edge this close
-_CLOSE_EPS_MM = 1e-6
+_CLOSE_EPS_MM = 0.01  # a path ending this near its start is closed
 
 _UNIT_MM = {"mm": 1.0, "cm": 10.0, "in": 25.4, "inch": 25.4, "inches": 25.4}
 _UNIT = r"(mm|cm|inch(?:es)?|in)"
 _NUM = r"(\d+(?:\.\d+)?)"
-_LABEL = re.compile(rf"{_NUM}\s*(?:{_UNIT})?\s*x\s*{_NUM}\s*{_UNIT}", re.IGNORECASE)
+_LABEL = re.compile(rf"{_NUM}\s*(?:{_UNIT})?\s*[x\u00d7]\s*{_NUM}\s*{_UNIT}", re.IGNORECASE)
 
 
 def parse_square_label(text: str) -> float | None:
-    """Side in mm for labels like `1 x 1 cm`, `2cmx2cm`, `2 x 2 in`; None for other text."""
+    """Side in mm for labels like `1 x 1 cm`, `1 × 1 cm`, `2cmx2cm`, `2 x 2 in`; None for other text."""
     m = _LABEL.fullmatch(re.sub(r"\s+", " ", text).strip())
     if m is None:
         return None
@@ -55,6 +55,7 @@ class _Square:
     x1: float
     y1: float
     side: float  # mean side length, mm
+    sides: tuple[float, ...]  # each side's length, mm
 
     def distance(self, p: tuple[float, float]) -> float:
         """0 if p is inside, else the distance from p to the square."""
@@ -65,9 +66,11 @@ class _Square:
 
 def _as_square(stroke: Stroke) -> _Square | None:
     pts = list(stroke.points)
+    closed = stroke.closed
     if len(pts) == 5 and math.dist(pts[0], pts[-1]) <= _CLOSE_EPS_MM:
         pts = pts[:4]
-    if not stroke.closed or len(pts) != 4:
+        closed = True  # e.g. `m l l l l S`: back at the start without `h`
+    if not closed or len(pts) != 4:
         return None
     sides = []
     for a, b in zip(pts, pts[1:] + pts[:1]):
@@ -79,7 +82,7 @@ def _as_square(stroke: Stroke) -> _Square | None:
         return None
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
-    return _Square(min(xs), min(ys), max(xs), max(ys), sum(sides) / 4)
+    return _Square(min(xs), min(ys), max(xs), max(ys), sum(sides) / 4, tuple(sides))
 
 
 def check_page(
@@ -118,7 +121,8 @@ def check_page(
     for li, (label, _, value) in enumerate(labels):
         if li not in chosen:
             raise TestSquareError(f'page {n}: no square drawn for label "{label}"')
-        measured = squares[chosen[li]].side
+        # Every side must match: a stretch along one axis must not hide in the mean.
+        measured = max(squares[chosen[li]].sides, key=lambda side: abs(side - value))
         if abs(measured - value) > tol_mm:
             raise TestSquareError(
                 f'page {n}: test square "{label}" measures {measured:.2f} mm, '
