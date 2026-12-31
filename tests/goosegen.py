@@ -1,4 +1,4 @@
-"""A small synthetic JOBUKO-style goose pattern PDF (no real pattern content).
+"""A small synthetic goose pattern PDF drawn as vector lines (no real pattern content).
 
 Coordinates are mm from the page's top-left, y down (converted to PDF points here).
 
@@ -101,7 +101,7 @@ def _shift(points, dx, dy=0.0):
 
 
 def square_pair(scale):
-    """The JOBUKO pair (25.4 mm holding 10 mm), scaled about their centre by `scale`."""
+    """The 1 inch square holding the 1 cm one (25.4 mm and 10 mm), scaled about their centre by `scale`."""
     x, y = SQUARES_AT
     cx, cy = x + 12.7, y + 12.7
 

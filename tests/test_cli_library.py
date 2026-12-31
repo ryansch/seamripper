@@ -134,7 +134,7 @@ def test_import_bad_name(pdf, lib, capsys):
 @pytest.mark.parametrize(
     ("filename", "slug"),
     [
-        ("Letter Goose Pattern by JOBUKO.pdf", "letter-goose-pattern-by-jobuko"),
+        ("Letter Goose Pattern by A Maker.pdf", "letter-goose-pattern-by-a-maker"),
         ("--Goose__v2!.pdf", "goose-v2"),
         ("goose.1.pdf", "goose-1"),
         ("!!!.pdf", ""),

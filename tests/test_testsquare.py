@@ -48,7 +48,7 @@ def _scaled(content, factor, cx_mm, cy_mm):
     )
 
 
-def _jobuko_layout(x=100.0, y=20.0):
+def _cm_and_inch_layout(x=100.0, y=20.0):
     """A 25.4 mm square holding a centred 10 mm square, labels above and below the inner one."""
     ix, iy = x + 7.7, y + 7.7
     return (
@@ -64,8 +64,8 @@ def _page(tmp_path, content, pages_before=0):
     return read_strokes(path), read_text(path)
 
 
-def test_nested_jobuko_layout_passes(tmp_path):
-    strokes, runs = _page(tmp_path, _jobuko_layout())
+def test_nested_cm_and_inch_layout_passes(tmp_path):
+    strokes, runs = _page(tmp_path, _cm_and_inch_layout())
     checks = check_page(0, strokes, runs)
     assert len(checks) == 2
     by_label = {c.label: c for c in checks}
@@ -79,7 +79,7 @@ def test_nested_jobuko_layout_passes(tmp_path):
 
 
 def test_scaled_page_fails_naming_page_and_measurement(tmp_path):
-    strokes, runs = _page(tmp_path, _scaled(_jobuko_layout(), 1.04, 112.7, 32.7))
+    strokes, runs = _page(tmp_path, _scaled(_cm_and_inch_layout(), 1.04, 112.7, 32.7))
     with pytest.raises(TestSquareError) as err:
         check_page(0, strokes, runs)
     msg = str(err.value)
@@ -88,7 +88,7 @@ def test_scaled_page_fails_naming_page_and_measurement(tmp_path):
 
 
 def test_scaled_message_format(tmp_path):
-    strokes, runs = _page(tmp_path, _scaled(_jobuko_layout(), 1.04, 112.7, 32.7))
+    strokes, runs = _page(tmp_path, _scaled(_cm_and_inch_layout(), 1.04, 112.7, 32.7))
     with pytest.raises(
         TestSquareError,
         match=r"page 1: test square \"1 x 1 cm\" measures 10\.40 mm, expected 10\.00 mm",
@@ -126,7 +126,7 @@ def test_label_just_outside_square_within_5mm_is_nearby(tmp_path):
 def test_other_pages_are_ignored_and_message_is_one_based(tmp_path):
     path = make_pdf(
         tmp_path / "t.pdf",
-        [_jobuko_layout(), _scaled(_jobuko_layout(), 1.04, 112.7, 32.7)],
+        [_cm_and_inch_layout(), _scaled(_cm_and_inch_layout(), 1.04, 112.7, 32.7)],
     )
     strokes, runs = read_strokes(path), read_text(path)
     assert len(check_page(0, strokes, runs)) == 2

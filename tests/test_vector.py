@@ -19,9 +19,9 @@ from shapely.affinity import translate
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from seamripper.jobuko import PatternError, read_pattern
 from seamripper.pattern import ImportedPattern, Piece
 from seamripper.testsquare import TestSquareError
+from seamripper.vector import PatternError, read_pattern
 
 
 @pytest.fixture(scope="module")

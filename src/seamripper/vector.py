@@ -1,4 +1,7 @@
-"""Read a JOBUKO pattern PDF into true-size pieces.
+"""Read a vector pattern PDF into true-size pieces.
+
+A vector pattern draws its pieces as lines, so they need no tracing: the outlines are
+read straight from the PDF and kept at their printed size.
 
 Each page's test squares are checked first. Every page then gives closed outlines
 (`chain_outlines`) and text runs; a piece's labels are the runs inside its outline

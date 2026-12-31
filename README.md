@@ -6,9 +6,10 @@ The output is meant for Brother ScanNCut cutters.
 
 ## Status
 
-Status: step 2. seamripper reads the JOBUKO Letter Goose PDF, checks every page's test
-square, and saves each piece true size to a library. It lays the pieces you choose out on a
-12x12 or 12x24 mat and writes the cut files. Cut files are SVG for now; FCM export comes later.
+Status: step 2. seamripper reads vector pattern PDFs, whose pieces are drawn as lines and
+need no tracing. It checks every page's test square, and saves each piece true size to a
+library. It lays the pieces you choose out on a 12x12 or 12x24 mat and writes the cut files.
+Cut files are SVG for now; FCM export comes later.
 Nothing here needs the cutter attached.
 
 ## Setup and usage
@@ -27,13 +28,13 @@ Cut `calibrate.svg` and measure it: each side should be exactly 100 mm.
 ### Import a pattern
 
 ```sh
-seamripper import "Letter Goose Pattern by JOBUKO.pdf"
+seamripper import "Letter Goose Pattern.pdf"
 ```
 
 This checks every page's test square, lists the pieces and the smallest mat each fits, and
 saves them. If a test square is the wrong size (for example the PDF was printed "fit to page"
 and saved again), import stops and saves nothing. The pattern's name comes from the file name
-(`letter-goose-pattern-by-jobuko`); pass `--name goose` to choose a shorter one.
+(`letter-goose-pattern`); pass `--name goose` to choose a shorter one.
 
 ### Look at and adjust pieces
 

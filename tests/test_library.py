@@ -9,7 +9,6 @@ import pytest
 from goosegen import make_goose_pdf
 from shapely.affinity import translate
 
-from seamripper.jobuko import read_pattern
 from seamripper.library import (
     DEFAULT_LIBRARY,
     LibraryError,
@@ -19,6 +18,7 @@ from seamripper.library import (
     set_allowance,
     set_mode,
 )
+from seamripper.vector import read_pattern
 
 
 @pytest.fixture(scope="module")

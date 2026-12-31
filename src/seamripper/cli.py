@@ -11,11 +11,11 @@ import pikepdf
 
 from seamripper import library
 from seamripper.calibration import calibration_svg
-from seamripper.jobuko import PatternError, read_pattern
 from seamripper.layout import MATS, DoesNotFit, cut_outline, layout, mat_svg
 from seamripper.library import LibraryError, LibraryPiece
 from seamripper.testsquare import TestSquareError
 from seamripper.units import fmt_mm
+from seamripper.vector import PatternError, read_pattern
 
 
 class _Stop(Exception):
