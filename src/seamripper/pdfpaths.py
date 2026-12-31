@@ -75,6 +75,7 @@ class ContentWalker:
         self.gs = self.new_state()
         self._stack: list[GraphicsState] = []
         self._forms: list[tuple[int, int]] = []
+        self._floor = 0  # a Q never pops below this (entries saved by enclosing forms)
 
     def new_state(self) -> GraphicsState:
         return GraphicsState()
@@ -98,7 +99,7 @@ class ContentWalker:
             if op == "q":
                 self._stack.append(copy.copy(self.gs))
             elif op == "Q":
-                if self._stack:
+                if len(self._stack) > self._floor:
                     self.gs = self._stack.pop()
             elif op == "cm":
                 m = tuple(float(v) for v in operands)
@@ -133,12 +134,16 @@ class ContentWalker:
             return  # guard against self-referencing forms
         self._forms.append(key)
         self._stack.append(copy.copy(self.gs))
+        base = len(self._stack)
+        outer_floor, self._floor = self._floor, base
         try:
             matrix = xobj.get("/Matrix")
             if matrix is not None:
                 self.gs.ctm = multiply(tuple(float(v) for v in matrix), self.gs.ctm)
             self._run(xobj, xobj.get("/Resources", resources))
         finally:
+            del self._stack[base:]  # drop anything the form left unbalanced
+            self._floor = outer_floor
             self.gs = self._stack.pop()
             self._forms.pop()
 

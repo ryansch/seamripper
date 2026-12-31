@@ -174,3 +174,45 @@ def test_form_xobject_is_followed_with_its_matrix(tmp_path):
 
 def test_end_path_without_paint_gives_nothing(tmp_path):
     assert _read(tmp_path, "0 0 m 72 72 l n") == []
+
+
+def _with_form(tmp_path, page_ops, form_ops):
+    path = make_pdf(tmp_path / "t.pdf", [page_ops])
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        form = pdf.make_stream(
+            form_ops.encode(),
+            Type=pikepdf.Name.XObject,
+            Subtype=pikepdf.Name.Form,
+            BBox=[0, 0, 1000, 1000],
+        )
+        pdf.pages[0].obj.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Fx=form))
+        pdf.save(path)
+    return read_strokes(path)
+
+
+def test_stray_Q_in_form_does_not_raise(tmp_path):
+    strokes = _with_form(tmp_path, "/Fx Do", f"Q 0 {H} m 72 {H} l S")
+    assert len(strokes) == 1
+
+
+def test_stray_Q_in_form_keeps_caller_state(tmp_path):
+    strokes = _with_form(
+        tmp_path,
+        f"q 1 0 0 1 72 0 cm [3 3] 0 d /Fx Do 0 {H} m 72 {H} l S Q",
+        "Q Q",
+    )
+    (s,) = strokes
+    assert _close(s.points[0], (25.4, 0)) and s.dashed is True
+
+
+def test_stray_Q_at_page_level_is_ignored(tmp_path):
+    strokes = _read(tmp_path, f"Q 1 0 0 1 72 0 cm Q 0 {H} m 72 {H} l S")
+    (s,) = strokes
+    assert _close(s.points[0], (25.4, 0))
+
+
+def test_closing_paint_ops_close_open_path_and_B_does_not(tmp_path):
+    path_ops = f"0 {H} m 72 {H} l 72 {H - 72} l"
+    for op, closed in (("s", True), ("b", True), ("b*", True), ("B", False), ("S", False)):
+        (s,) = _read(tmp_path, f"{path_ops} {op}")
+        assert s.closed is closed, op
