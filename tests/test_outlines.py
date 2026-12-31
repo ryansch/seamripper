@@ -1,7 +1,9 @@
 import pytest
 from pdfgen import make_pdf, square_ops
+from shapely.affinity import translate
+from shapely.geometry import Polygon
 
-from seamripper.outlines import Outline, chain_outlines
+from seamripper.outlines import Outline, chain_outlines, dedupe
 from seamripper.pdfpaths import Stroke, read_strokes
 
 PAGE = (205.9, 269.4)
@@ -177,3 +179,62 @@ def test_two_pieces_on_one_page():
     outlines = chain_outlines(a + b, PAGE)
 
     assert len(outlines) == 2
+
+
+def test_loop_centred_off_page_but_with_a_stroke_wholly_on_page_is_kept():
+    # Like the 18.5in body on its second page: long solids run off the page to the
+    # left (centre off-page), but the dashed line and stubs lie wholly on this page.
+    strokes = [
+        _s((-150, 20), (-150, 200)),
+        _s((-150, 200), (60, 200)),
+        _s((-150, 20), (20, 20)),
+        _s((60, 200), (60, 30)),
+        _s((24, 20), (56, 26), dashed=True),
+    ]
+
+    outlines = chain_outlines(strokes, PAGE)
+
+    assert len(outlines) == 1
+    assert len(outlines[0].dashed_edges) == 1
+
+
+def test_leaked_loop_with_every_stroke_off_page_is_dropped():
+    strokes = [
+        _s((20, 300), (80, 300)),
+        _s((80, 300), (50, 360)),
+        _s((50, 360), (20, 300)),
+    ]
+
+    assert chain_outlines(strokes, PAGE) == []
+
+
+def test_closed_stroke_crossing_page_edge_with_centre_on_page_is_kept():
+    strokes = [_s((150, 20), (230, 20), (190, 100), closed=True)]
+
+    assert len(chain_outlines(strokes, PAGE)) == 1
+
+
+def _outline(page, poly, overlap):
+    return Outline(page, poly, [], page_overlap=overlap)
+
+
+def test_dedupe_keeps_one_of_translated_copies_preferring_most_on_page():
+    shape = Polygon([(150, 20), (260, 20), (200, 120)])
+    first = _outline(0, shape, overlap=10.0)
+    second = _outline(1, translate(shape, -205.9, 0), overlap=99.0)
+
+    kept = dedupe([first, second])
+
+    assert kept == [second]
+
+
+def test_dedupe_keeps_different_shapes():
+    a = _outline(0, Polygon([(20, 20), (80, 20), (50, 80)]), overlap=1.0)
+    b = _outline(1, Polygon([(20, 20), (90, 20), (50, 80)]), overlap=1.0)
+
+    assert len(dedupe([a, b])) == 2
+
+
+def test_dedupe_records_page_overlap_from_chaining():
+    on = chain_outlines([_s((150, 20), (230, 20), (190, 100), closed=True)], PAGE)[0]
+    assert on.page_overlap == pytest.approx((205.9 - 150) * 80)

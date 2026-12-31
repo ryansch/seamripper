@@ -2,7 +2,10 @@
 
 Pattern pieces are drawn as several open strokes meeting end to end; a dashed
 fold/join line may stop a few mm short of the solid sides. Pages are windows onto
-one large drawing, so a loop is kept only on the page its bbox centre lies on.
+one large drawing that leak onto each other: a loop is kept on a page when its
+bbox centre lies on that page, or when one of its strokes lies wholly on the page
+(producers omit content lying wholly outside a page, so that page really draws the
+piece). A piece drawn whole on two pages can then come out twice; `dedupe` keeps one.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from shapely import make_valid
+from shapely.affinity import translate
 from shapely.geometry import Polygon
 
 from seamripper.pdfpaths import Stroke
@@ -30,6 +34,7 @@ class Outline:
     page: int
     polygon: Polygon
     dashed_edges: list[Edge] = field(default_factory=list)
+    page_overlap: float = 0.0  # mm² of the bbox lying on the page (used by `dedupe`)
 
 
 @dataclass(frozen=True)
@@ -51,24 +56,30 @@ def chain_outlines(
     if not strokes:
         return []
     page = strokes[0].page
-    loops: list[tuple[list[Point], list[Edge]]] = []
+    # (loop points, dashed edges, the strokes' points it was built from)
+    loops: list[tuple[list[Point], list[Edge], list[tuple[Point, ...]]]] = []
     pieces: list[_Piece] = []
     for stroke in strokes:
         if stroke.closed:
-            loops.append((list(stroke.points), []))
+            loops.append((list(stroke.points), [], [stroke.points]))
             continue
         loop = _self_loop(stroke.points, join_tol_mm)
         if loop is not None:
-            loops.append((loop, _own_dash(stroke)))
+            loops.append((loop, _own_dash(stroke), [stroke.points]))
         else:
             pieces.append(_Piece(stroke.points, stroke.dashed))
     loops.extend(_chain(pieces, join_tol_mm, gap_tol_mm))
 
     outlines = []
-    for points, dashed_edges in loops:
+    for points, dashed_edges, sources in loops:
         polygon = _polygon(points)
-        if polygon is not None and _keep(polygon, page_size_mm, min_size_mm):
-            outlines.append(Outline(page, polygon, dashed_edges))
+        if polygon is None or not _keep(polygon, page_size_mm, min_size_mm):
+            continue
+        if _centre_on_page(polygon, page_size_mm) or any(
+            _wholly_on_page(src, page_size_mm) for src in sources
+        ):
+            overlap = _page_overlap(polygon, page_size_mm)
+            outlines.append(Outline(page, polygon, dashed_edges, overlap))
     return outlines
 
 
@@ -105,7 +116,7 @@ def _self_loop(points: tuple[Point, ...], tol: float) -> list[Point] | None:
 
 def _chain(
     pieces: list[_Piece], join_tol: float, gap_tol: float
-) -> list[tuple[list[Point], list[Edge]]]:
+) -> list[tuple[list[Point], list[Edge], list[tuple[Point, ...]]]]:
     """Chain open strokes end to end into closed loops (each stroke used at most once).
 
     Ends within `join_tol` join directly. An end with no direct partner is "free"; two
@@ -162,7 +173,7 @@ def _chain(
                 dashed_edges.append((pieces[i].points[0], pieces[i].points[-1]))
         if len(points) > 1 and _dist(points[0], points[-1]) <= join_tol:
             points.pop()
-        loops.append((points, dashed_edges))
+        loops.append((points, dashed_edges, [pieces[i].points for i, _ in path]))
     return loops
 
 
@@ -228,7 +239,47 @@ def _keep(polygon: Polygon, page_size: tuple[float, float], min_size: float) -> 
     if rectangle and abs(w - h) <= _SQUARE_REL_TOL * max(w, h):
         return False  # test square
     page_w, page_h = page_size
-    if rectangle and w >= _FRAME_FRACTION * page_w and h >= _FRAME_FRACTION * page_h:
-        return False  # page frame
+    frame = rectangle and w >= _FRAME_FRACTION * page_w and h >= _FRAME_FRACTION * page_h
+    return not frame
+
+
+def _centre_on_page(polygon: Polygon, page_size: tuple[float, float]) -> bool:
+    minx, miny, maxx, maxy = polygon.bounds
     cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-    return 0 <= cx < page_w and 0 <= cy < page_h
+    return 0 <= cx < page_size[0] and 0 <= cy < page_size[1]
+
+
+def _wholly_on_page(points, page_size: tuple[float, float]) -> bool:
+    w, h = page_size
+    return all(0 <= x <= w and 0 <= y <= h for x, y in points)
+
+
+def _page_overlap(polygon: Polygon, page_size: tuple[float, float]) -> float:
+    minx, miny, maxx, maxy = polygon.bounds
+    w = max(0.0, min(maxx, page_size[0]) - max(minx, 0.0))
+    h = max(0.0, min(maxy, page_size[1]) - max(miny, 0.0))
+    return w * h
+
+
+def dedupe(outlines: list[Outline], tol_mm: float = 0.3) -> list[Outline]:
+    """Keep one outline from each set that is congruent under translation.
+
+    Two outlines match when their areas agree within 1% and, with their bbox minimums
+    aligned, their boundaries are less than `tol_mm` apart (Hausdorff distance). Of a
+    matching set, the copy whose bbox overlaps its page the most is kept. Order of the
+    input is otherwise preserved.
+    """
+    ranked = sorted(range(len(outlines)), key=lambda i: -outlines[i].page_overlap)
+    kept: list[int] = []
+    for i in ranked:
+        if not any(_congruent(outlines[i].polygon, outlines[k].polygon, tol_mm) for k in kept):
+            kept.append(i)
+    return [outlines[i] for i in sorted(kept)]
+
+
+def _congruent(a: Polygon, b: Polygon, tol: float) -> bool:
+    if abs(a.area - b.area) > 0.01 * max(a.area, b.area):
+        return False
+    a0 = translate(a, -a.bounds[0], -a.bounds[1])
+    b0 = translate(b, -b.bounds[0], -b.bounds[1])
+    return a0.exterior.hausdorff_distance(b0.exterior) < tol
