@@ -1,7 +1,10 @@
 import hashlib
 import json
 import tracemalloc
+import urllib.error
+from urllib.parse import quote, unquote
 
+import fakebridge
 import pytest
 from fakebridge import FakeBridge, error_body
 
@@ -50,7 +53,8 @@ def test_start_send_sends_raw_bytes_and_the_name(bridge, client):
     method, path, headers, body = bridge.requests[-1]
     assert (method, path) == ("POST", "/v1/sends")
     assert body == FCM
-    assert headers["seamripper-name"] == "goose 15in mat 2"
+    assert headers["seamripper-name"] == "goose%2015in%20mat%202"
+    assert job["name"] == "goose 15in mat 2"
     assert headers["content-type"] == "application/octet-stream"
     assert job["kind"] == "send"
     assert job["sha256"] == hashlib.sha256(FCM).hexdigest()
@@ -254,3 +258,57 @@ def test_the_fake_refuses_to_break_the_contract():
         fake.errors["GET /v1/cutter"] = [(418, error_body("bad_request", "Teapot."))]
         with pytest.raises(BridgeError):
             BridgeClient(fake.url, fake.token).cutter()
+
+
+@pytest.mark.parametrize(
+    "name, sent",
+    [("Mom\u2019s quilt", "Mom\u2019s quilt"), ("a\r\nX-Evil: 1", "aX-Evil: 1")],
+)
+def test_start_send_percent_encodes_the_name(bridge, client, name, sent):
+    job = client.start_send(FCM, name)
+    headers = bridge.requests[-1][2]
+    assert headers["seamripper-name"] == quote(sent, safe="")
+    assert unquote(headers["seamripper-name"]) == sent
+    assert "x-evil" not in headers
+    assert job["name"] == sent
+
+
+def test_token_is_not_sent_on_redirects(monkeypatch):
+    seen = []
+
+    def urlopen(request, timeout):
+        seen.append(request)
+        raise urllib.error.URLError("no network in this test")
+
+    monkeypatch.setattr(bridge_client.urllib.request, "urlopen", urlopen)
+    with pytest.raises(BridgeError):
+        BridgeClient("http://bobbin.local:8125", "tok").cutter()
+    (request,) = seen
+    assert request.unredirected_hdrs["Authorization"] == "Bearer tok"
+    assert "Authorization" not in request.headers
+
+
+@pytest.mark.parametrize("url", ["http://bobbin:abc", "bobbin.local:8125", "http://[::1"])
+def test_malformed_bridge_url_is_unreachable(url):
+    with pytest.raises(BridgeError) as caught:
+        BridgeClient(url, "t", timeout_s=2).cutter()
+    assert caught.value.code == "unreachable"
+    assert caught.value.message == (
+        f"Can't reach the cutter bridge at {url}. Is bobbin switched on and on the Wi-Fi?"
+    )
+
+
+def test_unknown_path_404_is_checked_against_the_contract(bridge, client, monkeypatch):
+    checked = []
+    real = fakebridge.checker.check_response
+
+    def spy(method, template, status, body):
+        checked.append((status, body))
+        real(method, template, status, body)
+
+    monkeypatch.setattr(fakebridge.checker, "check_response", spy)
+    with pytest.raises(BridgeError) as caught:
+        client._json("GET", "/v1/nowhere")
+    assert caught.value.code == "not_found"
+    assert caught.value.status == 404
+    assert checked == [(404, caught.value.body)]

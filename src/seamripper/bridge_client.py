@@ -46,7 +46,9 @@ class BridgeClient:
     def start_send(self, data: bytes, name: str, force: bool = False) -> dict:
         """Queue one mat's cut file; returns the send job."""
         path = "/v1/sends?force=true" if force else "/v1/sends"
-        headers = {"Content-Type": "application/octet-stream", "Seamripper-Name": name}
+        # The name travels as percent-encoded UTF-8 (the contract); bobbin unquotes it.
+        label = quote(name.replace("\r", "").replace("\n", ""), safe="")
+        headers = {"Content-Type": "application/octet-stream", "Seamripper-Name": label}
         return self._json("POST", path, data, headers)
 
     def start_scan(self, mat: str, dpi: int = 300) -> dict:
@@ -112,12 +114,13 @@ class BridgeClient:
         return body
 
     def _open(self, method: str, path: str, data: bytes | None = None, headers: dict | None = None):
-        request = urllib.request.Request(
-            self.base_url + path, data=data, headers=dict(headers or {}), method=method
-        )
-        if self.token:
-            request.add_header("Authorization", f"Bearer {self.token}")
         try:
+            request = urllib.request.Request(
+                self.base_url + path, data=data, headers=dict(headers or {}), method=method
+            )
+            if self.token:
+                # Unredirected: a redirect elsewhere must not carry this laptop's token.
+                request.add_unredirected_header("Authorization", f"Bearer {self.token}")
             return urllib.request.urlopen(request, timeout=self.timeout_s)
         except urllib.error.HTTPError as e:
             with e:
@@ -129,8 +132,9 @@ class BridgeClient:
             if body is None or not isinstance(body.get("error"), str) or "message" not in body:
                 raise BridgeError("bad_reply", BAD_REPLY, e.code, body or {}) from None
             raise BridgeError(body["error"], body["message"], e.code, body) from None
-        except (OSError, http.client.HTTPException) as e:
-            # URLError, refused connections, timeouts and resets are all OSErrors.
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            # URLError, refused connections, timeouts and resets are all OSErrors; a malformed
+            # bridge address is a ValueError (bad URL) or http.client.InvalidURL (bad port).
             raise self._unreachable() from e
 
     def _readinto(self, response, view: memoryview) -> int:

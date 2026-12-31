@@ -45,7 +45,9 @@ paths:
         - name: Seamripper-Name
           in: header
           required: true
-          description: A label shown in status; never put into USB commands.
+          description: >-
+            A label shown in status; never put into USB commands. Percent-encoded UTF-8
+            (RFC 3986); the server decodes it and keeps at most 80 characters.
           schema: {type: string}
         - name: force
           in: query

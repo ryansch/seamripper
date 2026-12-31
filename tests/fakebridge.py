@@ -14,7 +14,7 @@ import threading
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Self
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import checker
 
@@ -124,7 +124,7 @@ class FakeBridge:
             return 400, error_body("bad_file", "That isn't a ScanNCut cut file (.fcm).")
         job = self._new_job("send")
         job.update(
-            name=request.headers.get("seamripper-name", ""),
+            name=unquote(request.headers["seamripper-name"]),
             bytes=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
         )
@@ -236,7 +236,15 @@ class _Handler(BaseHTTPRequestHandler):
             if route_method == method and match:
                 break
         else:
-            self._reply_raw(404, b'{"error":"not_found","message":"No such path."}')
+            # Not a contract path, so check the body against an operation that lists 404.
+            reply = error_body("not_found", "No such path.")
+            try:
+                checker.check_response("GET", "/v1/sends/{id}", 404, reply)
+            except AssertionError as fault:
+                fake.faults.append(fault)
+                self._reply_raw(500, b"contract fault in the fake bridge")
+                return
+            self._reply_raw(404, json.dumps(reply).encode(), "application/json")
             return
 
         raw = fake.raw.get(f"{method} {template}")
