@@ -1,0 +1,305 @@
+openapi: 3.1.0
+info:
+  title: seamripper cutter bridge
+  version: "1"
+  summary: Sends cut files to and scans from a Brother ScanNCut through bobbin.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://bobbin.local:8125
+security:
+  - laptopToken: []
+
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      description: Is the server up.
+      security: []
+      responses:
+        "200":
+          description: The server is up.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+
+  /v1/cutter:
+    get:
+      operationId: getCutter
+      description: Is the cutter plugged in and ready.
+      responses:
+        "200":
+          description: What bobbin knows about the cutter right now.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Cutter"}
+        "401": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+
+  /v1/sends:
+    post:
+      operationId: createSend
+      description: Send one mat's cut file.
+      parameters:
+        - name: Seamripper-Name
+          in: header
+          required: true
+          description: A label shown in status; never put into USB commands.
+          schema: {type: string}
+        - name: force
+          in: query
+          required: false
+          description: Send even if the same file was sent in the last 10 minutes.
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, contentEncoding: binary}
+      responses:
+        "202":
+          description: The send job was queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+
+  /v1/sends/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/JobId"}
+    get:
+      operationId: getSend
+      description: Follow a send.
+      responses:
+        "200":
+          description: The send job.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+
+  /v1/scans:
+    post:
+      operationId: createScan
+      description: Scan the mat.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ScanRequest"}
+      responses:
+        "202":
+          description: The scan job was queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Job"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+
+  /v1/scans/{id}:
+    parameters:
+      - {$ref: "#/components/parameters/JobId"}
+    get:
+      operationId: getScan
+      description: Follow a scan.
+      responses:
+        "200":
+          description: The scan job.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Job"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+
+  /v1/scans/{id}/image:
+    parameters:
+      - {$ref: "#/components/parameters/JobId"}
+    get:
+      operationId: getScanImage
+      description: The scanned image, once the scan is done.
+      responses:
+        "200":
+          description: The scanned image.
+          content:
+            image/png:
+              schema: {type: string, contentEncoding: binary}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+
+components:
+  securitySchemes:
+    laptopToken:
+      type: http
+      scheme: bearer
+      description: The token bobbin gave this laptop (seamripper-bridge add-laptop).
+
+  parameters:
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+
+  responses:
+    Error:
+      description: Something went wrong; message is one plain sentence.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+
+  schemas:
+    Health:
+      type: object
+      additionalProperties: true
+      required: [server_version, contract]
+      properties:
+        server_version: {type: string}
+        contract: {const: "1"}
+
+    Cutter:
+      type: object
+      additionalProperties: true
+      required: [connected, usb, identity, ready, ready_raw, busy]
+      properties:
+        connected: {type: boolean}
+        usb:
+          oneOf:
+            - {$ref: "#/components/schemas/UsbInfo"}
+            - {type: "null"}
+        identity:
+          oneOf:
+            - {$ref: "#/components/schemas/Identity"}
+            - {type: "null"}
+        ready: {type: [boolean, "null"]}
+        ready_raw: {type: [integer, "null"], minimum: 0, maximum: 255}
+        busy: {type: boolean}
+
+    UsbInfo:
+      type: object
+      additionalProperties: true
+      required: [vendor_id, product_id, product, serial]
+      properties:
+        vendor_id: {type: string}
+        product_id: {type: string}
+        product: {type: [string, "null"]}
+        serial: {type: [string, "null"]}
+
+    Identity:
+      type: object
+      additionalProperties: true
+      required: [a1, firmware, a3, a4]
+      properties:
+        a1: {type: string}
+        firmware: {type: string}
+        a3: {type: string}
+        a4: {type: string}
+
+    Job:
+      allOf:
+        - {$ref: "#/components/schemas/JobBase"}
+        - oneOf:
+            - {$ref: "#/components/schemas/SendJob"}
+            - {$ref: "#/components/schemas/ScanJob"}
+          discriminator:
+            propertyName: kind
+            mapping:
+              send: "#/components/schemas/SendJob"
+              scan: "#/components/schemas/ScanJob"
+
+    JobBase:
+      type: object
+      additionalProperties: true
+      required:
+        - id
+        - kind
+        - state
+        - laptop
+        - created_at
+        - started_at
+        - finished_at
+        - error
+        - cutter_reply
+      properties:
+        id: {type: string}
+        kind: {enum: [send, scan]}
+        state: {enum: [queued, running, done, failed]}
+        laptop: {type: string}
+        created_at: {type: string, format: date-time}
+        started_at: {type: [string, "null"], format: date-time}
+        finished_at: {type: [string, "null"], format: date-time}
+        error:
+          oneOf:
+            - {$ref: "#/components/schemas/Error"}
+            - {type: "null"}
+        cutter_reply: {type: [string, "null"]}
+
+    SendJob:
+      type: object
+      additionalProperties: true
+      required: [kind, name, bytes, sha256]
+      properties:
+        kind: {const: send}
+        name: {type: string}
+        bytes: {type: integer, minimum: 0}
+        sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+
+    ScanJob:
+      type: object
+      additionalProperties: true
+      required: [kind, mat, dpi, width_px, height_px]
+      properties:
+        kind: {const: scan}
+        mat: {$ref: "#/components/schemas/Mat"}
+        dpi: {type: integer}
+        width_px: {type: [integer, "null"]}
+        height_px: {type: [integer, "null"]}
+
+    Mat:
+      enum: [12x12, 12x24]
+
+    ScanRequest:
+      type: object
+      additionalProperties: true
+      required: [mat]
+      properties:
+        mat: {$ref: "#/components/schemas/Mat"}
+        dpi: {type: integer, default: 300}
+
+    Error:
+      type: object
+      additionalProperties: true
+      required: [error, message]
+      properties:
+        error:
+          enum:
+            - cutter_absent
+            - cutter_not_ready
+            - cutter_busy
+            - already_sent
+            - bad_file
+            - too_large
+            - not_enabled
+            - unknown_mat
+            - bad_request
+            - cutter_said_no
+            - usb_error
+            - maybe_sent
+            - not_found
+            - not_ready
+            - unauthorized
+        message: {type: string}
+        earlier_job_id: {type: string}
+        cutter_reply: {type: string}
