@@ -182,7 +182,7 @@ def _pattern_folders(root: Path) -> list[Path]:
 
 def save_pattern(root: Path, pattern: ImportedPattern) -> list[LibraryPiece]:
     """Write (or replace) one pattern's folder. Keeps allowance and mode for surviving ids."""
-    if not _SLUG.match(pattern.slug):
+    if not _SLUG.fullmatch(pattern.slug):
         raise LibraryError(
             f'"{pattern.slug}" is not a valid pattern name '
             "(lowercase letters, digits, '.', '_' and '-', starting with a letter or digit)"

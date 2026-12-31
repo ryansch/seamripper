@@ -210,7 +210,9 @@ def test_malformed_pattern_json(lib):
         load_all(lib)
 
 
-@pytest.mark.parametrize("slug", ["..", ".", "a/b", "../x", "", ".hidden", "Goose", "a b"])
+@pytest.mark.parametrize(
+    "slug", ["..", ".", "a/b", "../x", "", ".hidden", "Goose", "a b", "goose\n"]
+)
 def test_bad_slug_rejected(tmp_path, goose, slug):
     root = tmp_path / "Library"
     with pytest.raises(LibraryError, match="not a valid pattern name"):
