@@ -255,3 +255,12 @@ def test_assumptions_are_listed():
     assert len(ASSUMPTIONS) == 3
     assert all(isinstance(a, str) and a.endswith(".") for a in ASSUMPTIONS)
     assert wire.BASE_200["12x24"] == ScanGeometry(23, 514, 2336, 4753)
+
+
+def test_write_command_needs_FCMDOWNLOAD_to_be_exactly_the_header():
+    out = Recorder()
+    with pytest.raises(ValueError):
+        write_command(out, "@BCCL EXECUTE FUNCTION=FCMDOWNLOAD SIZE=3 SIZE=10 DATA=", b"x" * 10)
+    with pytest.raises(ValueError):
+        write_command(out, fcm_header(10))
+    assert out.writes == []

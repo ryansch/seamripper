@@ -80,11 +80,11 @@ def guard(text: str) -> None:
 def write_command(out: Callable[[bytes], None], text: str, data: bytes | None = None) -> None:
     """Write one command to bulk OUT through `out`: each token, then `data`, then `\\r`."""
     guard(text)
-    if data is not None:
-        if not (text.startswith(_FCMDOWNLOAD) and text.endswith("DATA=")):
-            raise ValueError("data can only follow an FCMDOWNLOAD command ending in DATA=")
-        if _parse_fields(text.split(" ")).get("SIZE") != str(len(data)):
-            raise ValueError(f"the command's SIZE does not match the {len(data)} data bytes")
+    if text.startswith(_FCMDOWNLOAD):
+        if data is None or text != fcm_header(len(data)):
+            raise ValueError("FCMDOWNLOAD must be exactly fcm_header(len(data)), with the data")
+    elif data is not None:
+        raise ValueError("data can only follow an FCMDOWNLOAD command")
     for token in split_tokens(text):
         out(token)
     if data is not None:
