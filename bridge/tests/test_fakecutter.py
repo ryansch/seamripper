@@ -207,3 +207,43 @@ def test_unplug_mid_send_then_replug_starts_clean():
     assert replies.next(deadline=FAR).command == "ACK"
     assert replies.next(deadline=FAR).fields["REASON"] == "SUCCESS"
     assert cutter.received == [PAYLOAD]
+
+
+def test_unplugging_drops_half_read_replies_and_half_written_commands():
+    cutter = FakeCutter()
+    send_scan(cutter, "12x12", 100)
+    replies = reader(cutter)
+    assert replies.next(deadline=FAR).command == "ACK"
+    cutter.bulk_out(b"@BCCL")  # the start of a command, never finished
+    cutter.absent = True
+    cutter.absent = False
+
+    send_scan(cutter, "12x12", 200)
+    fresh = reader(cutter)
+    assert fresh.next(deadline=FAR).command == "ACK"
+    done = fresh.next(deadline=FAR)
+    assert len(done.data) == 2336 * 2354 * 3
+    assert cutter.commands[-1] == pcscan_command(scan_geometry("12x12", 200), 200)
+    with pytest.raises(TimeoutError):
+        cutter.bulk_in(1.0)
+
+
+def test_silent_cutter_still_keeps_a_fully_written_file():
+    cutter = FakeCutter()
+    cutter.silent = True
+    send_fcm(cutter)
+    assert cutter.received == [PAYLOAD]
+    with pytest.raises(TimeoutError):
+        cutter.bulk_in(1.0)
+
+
+def test_unplug_fires_once_so_plugging_back_in_just_needs_absent_false():
+    cutter = FakeCutter()
+    cutter.unplug_after_out_bytes = 20
+    with pytest.raises(CutterAbsent):
+        send_fcm(cutter)
+    assert cutter.unplug_after_out_bytes is None
+
+    cutter.absent = False
+    send_fcm(cutter)
+    assert cutter.received == [PAYLOAD]

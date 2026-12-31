@@ -65,6 +65,11 @@ class UsbTransport:
                     dev.get_active_configuration()
                 except self._core.USBError:
                     dev.set_configuration()
+                try:
+                    if dev.is_kernel_driver_active(_INTERFACE):
+                        dev.detach_kernel_driver(_INTERFACE)
+                except (NotImplementedError, self._core.USBError):
+                    pass  # platforms without kernel drivers to detach
                 self._util.claim_interface(dev, _INTERFACE)
             except self._core.USBError as e:
                 self._util.dispose_resources(dev)
@@ -80,17 +85,32 @@ class UsbTransport:
                 pass
             self._dev = None
 
-    def _failure(self, e: Exception) -> Exception:
-        gone = (
+    @staticmethod
+    def _gone(e: Exception) -> bool:
+        return (
             getattr(e, "errno", None) == errno.ENODEV
             or getattr(e, "backend_error_code", None) == _LIBUSB_ERROR_NO_DEVICE
         )
-        if gone:
+
+    def _failure(self, e: Exception) -> Exception:
+        if self._gone(e):
             self._drop()
             return CutterAbsent("the cutter went away")
         return UsbFailure(str(e))
 
-    def _call(self, transfer: Callable[[Any], Any], timeout_is_silence: bool = False) -> Any:
+    def _call(
+        self,
+        transfer: Callable[[Any], Any],
+        timeout_is_silence: bool = False,
+        retry_stale: bool = False,
+    ) -> Any:
+        """Run `transfer` on the device, mapping pyusb errors to ours.
+
+        With `retry_stale`, a "device gone" error on a handle found by an earlier call (the
+        cutter was switched off and on while idle) re-finds the device and tries once more.
+        Never used for bulk OUT, which must not send anything twice.
+        """
+        cached = self._dev is not None
         dev = self._device()
         try:
             return transfer(dev)
@@ -99,7 +119,10 @@ class UsbTransport:
                 raise TimeoutError("no data from the cutter") from e
             raise UsbFailure(str(e)) from e
         except self._core.USBError as e:
-            raise self._failure(e) from e
+            if not (retry_stale and cached and self._gone(e)):
+                raise self._failure(e) from e
+            self._drop()
+        return self._call(transfer, timeout_is_silence)
 
     def present(self) -> bool:
         try:
@@ -128,7 +151,8 @@ class UsbTransport:
             self._call(
                 lambda dev: dev.ctrl_transfer(
                     _CONTROL_IN, request, 0, 0, length, _CONTROL_TIMEOUT_MS
-                )
+                ),
+                retry_stale=True,
             )
         )
 
@@ -138,10 +162,13 @@ class UsbTransport:
             raise UsbFailure(f"the cutter took {written} of {len(data)} bytes")
 
     def bulk_in(self, timeout_s: float) -> bytes:
+        # Blocks up to the timeout but returns as soon as any data arrives, so a long timeout
+        # costs nothing when the cutter is talking.
         timeout_ms = max(1, int(timeout_s * 1000))
         return bytes(
             self._call(
                 lambda dev: dev.read(_EP_IN, _READ_SIZE, timeout_ms),
                 timeout_is_silence=True,
+                retry_stale=True,
             )
         )

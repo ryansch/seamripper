@@ -3,6 +3,11 @@
 Tests set its mode attributes to make it refuse, stay silent, or vanish mid-transfer, then read
 what the bridge sent from `commands`, `acks` and `received`. It never sleeps: with nothing
 queued, `bulk_in` raises `TimeoutError` at once.
+
+Unplugging (setting `absent`, or `unplug_after_out_bytes` firing) drops any half-written command
+and every queued reply, as pulling the cable would. `unplug_after_out_bytes` fires once and then
+resets to None, so `absent = False` plugs the cutter back in. In `silent` mode a fully written
+FCMDOWNLOAD still lands in `received`: a real cutter that stays quiet may have taken the file.
 """
 
 from collections import deque
@@ -36,7 +41,7 @@ def _fields(text: str) -> dict[str, str]:
 
 class FakeCutter:
     def __init__(self):
-        self.absent = False
+        self._absent = False
         self.not_on_home = False
         self.nack = False
         self.silent = False
@@ -52,6 +57,17 @@ class FakeCutter:
 
         self._replies: deque[memoryview] = deque()
         self._reset_command()
+
+    @property
+    def absent(self) -> bool:
+        return self._absent
+
+    @absent.setter
+    def absent(self, value: bool) -> None:
+        if value:
+            self._reset_command()
+            self._replies.clear()
+        self._absent = value
 
     def _reset_command(self) -> None:
         self._text = bytearray()
@@ -88,9 +104,8 @@ class FakeCutter:
         if self.unplug_after_out_bytes is not None and (
             self.out_bytes >= self.unplug_after_out_bytes
         ):
+            self.unplug_after_out_bytes = None
             self.absent = True
-            self._reset_command()
-            self._replies.clear()
             raise CutterAbsent("the fake cutter was unplugged mid-write")
 
         data = bytes(data)
@@ -137,13 +152,15 @@ class FakeCutter:
         if text == _HOST_ACK:
             self.acks.append(text)
             return
+        function = _fields(text).get("FUNCTION")
         if self.silent:
+            if function == "FCMDOWNLOAD":
+                self.received.append(bytes(data or b""))
             return
         if self.nack:
             self._queue(_NACK)
             return
 
-        function = _fields(text).get("FUNCTION")
         if function not in ("PCSCAN", "FCMDOWNLOAD"):
             self._queue(_NACK)
             return
@@ -163,7 +180,12 @@ class FakeCutter:
         width = int(fields["SIZE_X"]) // 16 * 16
         height = int(fields["SIZE_Y"]) + self.extra_rows
         size = width * height * 3
-        pixels = _PATTERN * (size // len(_PATTERN)) + _PATTERN[: size % len(_PATTERN)]
+        pixels = bytearray(size)
+        step = len(_PATTERN)
+        for start in range(0, size - step + 1, step):
+            pixels[start : start + step] = _PATTERN
+        whole = size - size % step
+        pixels[whole:] = _PATTERN[: size - whole]
         self._queue(
             _ACK,
             f"@BCCL COMPLETE FUNCTION=PCSCAN SIZE={size} DATA=".encode(),
