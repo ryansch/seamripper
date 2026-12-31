@@ -100,6 +100,15 @@ def test_import_with_no_pieces_leaves_pattern_untouched(tmp_path, imported, caps
     assert len(library.load_all(imported)) == 4
 
 
+def test_import_library_is_a_file(pdf, tmp_path, capsys):
+    not_a_folder = tmp_path / "Library"
+    not_a_folder.write_text("")
+    code, _, err = run(capsys, "import", str(pdf), "--library", str(not_a_folder))
+    assert code == 2
+    assert err.startswith(f"seamripper: cannot write {not_a_folder}: ")
+    assert "Traceback" not in err
+
+
 def test_import_missing_pdf(tmp_path, lib, capsys):
     code, _, err = run(capsys, "import", str(tmp_path / "nope.pdf"), "--library", str(lib))
     assert code == 2
@@ -181,6 +190,26 @@ def test_allowance(imported, capsys):
     assert out == "goose/15in/2a-beak: allowance 5 mm\n"
     _, out, _ = run(capsys, "pieces", "15in/2a", "--library", str(imported))
     assert "allowance 5 mm" in out
+
+
+def test_allowance_library_is_a_file(tmp_path, capsys):
+    not_a_folder = tmp_path / "Library"
+    not_a_folder.write_text("")
+    code, _, err = run(capsys, "allowance", "body", "--mm", "5", "--library", str(not_a_folder))
+    assert code == 2
+    assert err.startswith("seamripper: ")
+
+
+def test_allowance_unwritable_pattern_folder(imported, capsys):
+    folder = imported / "goose"
+    folder.chmod(0o555)
+    try:
+        code, _, err = run(capsys, "allowance", "body", "--mm", "5", "--library", str(imported))
+    finally:
+        folder.chmod(0o755)
+    assert code == 2
+    assert err.startswith(f"seamripper: cannot write {folder / '.pattern.json.tmp'}: ")
+    assert "Traceback" not in err
 
 
 def test_allowance_zero_means_included(imported, capsys):

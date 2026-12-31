@@ -120,21 +120,21 @@ def _preview_svg(pieces: list[LibraryPiece]) -> str:
 
 def _write_json(path: Path, data: dict) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
 
 
 def _write_previews(folder: Path, pieces: list[LibraryPiece]) -> None:
     for size in dict.fromkeys(p.size for p in pieces):
         (folder / size / "preview.svg").write_text(
-            _preview_svg([p for p in pieces if p.size == size])
+            _preview_svg([p for p in pieces if p.size == size]), encoding="utf-8"
         )
 
 
 def _read_json(folder: Path) -> dict:
     path = folder / "pattern.json"
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise LibraryError(f"{path} is not a valid pattern file: {e}") from e
     if not isinstance(data, dict) or not isinstance(data.get("pieces"), list):
@@ -148,7 +148,7 @@ def _load_pattern(folder: Path) -> tuple[dict, list[LibraryPiece]]:
     for entry in data["pieces"]:
         try:
             svg_path = folder / entry["svg"]
-            match = _PATH_D.search(svg_path.read_text())
+            match = _PATH_D.search(svg_path.read_text(encoding="utf-8"))
             if match is None:
                 raise ValueError(f"no path in {svg_path}")
             pieces.append(
@@ -216,11 +216,12 @@ def save_pattern(root: Path, pattern: ImportedPattern) -> list[LibraryPiece]:
         raise LibraryError(f"pattern has more than one piece with id {', '.join(dupes)}")
 
     tmp = Path(tempfile.mkdtemp(dir=root, prefix=f".{pattern.slug}.new-"))
+    old_aside = None
     try:
         for piece in pieces:
             path = tmp / _entry(piece)["svg"]
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(piece_svg(piece.polygon))
+            path.write_text(piece_svg(piece.polygon), encoding="utf-8")
         _write_previews(tmp, pieces)
         _write_json(
             tmp / "pattern.json",
@@ -230,7 +231,6 @@ def save_pattern(root: Path, pattern: ImportedPattern) -> list[LibraryPiece]:
                 "pieces": [_entry(p) for p in pieces],
             },
         )
-        old_aside = None
         if final.exists():
             old_aside = Path(tempfile.mkdtemp(dir=root, prefix=f".{pattern.slug}.old-"))
             os.rmdir(old_aside)
@@ -238,6 +238,8 @@ def save_pattern(root: Path, pattern: ImportedPattern) -> list[LibraryPiece]:
         os.rename(tmp, final)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
+        if old_aside is not None and old_aside.exists() and not final.exists():
+            os.rename(old_aside, final)  # put the old pattern back
         raise
     if old_aside is not None:
         shutil.rmtree(old_aside, ignore_errors=True)

@@ -1,5 +1,9 @@
 import dataclasses
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from goosegen import make_goose_pdf
@@ -266,3 +270,58 @@ def test_failed_resave_keeps_old_pattern(lib, goose, monkeypatch):
         save_pattern(lib, goose)
     assert [(p.id, p.allowance_mm) for p in load_all(lib)] == before
     assert [c.name for c in lib.iterdir()] == ["letter-goose"]
+
+
+def test_failed_swap_puts_old_pattern_back(lib, goose, monkeypatch):
+    set_allowance(lib, ["15in/1-body"], 3)
+    before = [(p.id, p.allowance_mm) for p in load_all(lib)]
+    real_rename = os.rename
+
+    def rename(src, dst):
+        if Path(src).name.startswith(".letter-goose.new-"):
+            raise OSError(28, "No space left on device", str(dst))
+        real_rename(src, dst)
+
+    monkeypatch.setattr("seamripper.library.os.rename", rename)
+    with pytest.raises(OSError):
+        save_pattern(lib, goose)
+    assert [(p.id, p.allowance_mm) for p in load_all(lib)] == before
+    assert [c.name for c in lib.iterdir()] == ["letter-goose"]
+
+
+def test_library_files_are_utf8_whatever_the_locale(tmp_path):
+    # Any text read or written without an explicit encoding fails here.
+    script = f"""
+import sys
+sys.path[:0] = {[str(Path(__file__).parent), *sys.path]!r}
+from pathlib import Path
+from shapely.geometry import Polygon
+from seamripper.library import load_all, save_pattern, set_allowance, set_mode
+from seamripper.pattern import ImportedPattern, Piece
+
+square = Polygon([(0, 0), (40, 0), (40, 30), (0, 30)])
+piece = Piece("15in", "1", "BODY", 2, "cut", square, 0)
+pattern = ImportedPattern("g", "Gänsemuster ✂", "0" * 64, ["15in"], [piece], [], [])
+root = Path({str(tmp_path / "Library")!r})
+save_pattern(root, pattern)
+set_allowance(root, ["body"], 5)
+set_mode(root, ["body"], "trace")
+save_pattern(root, pattern)
+assert [(p.allowance_mm, p.mode) for p in load_all(root)] == [(5.0, "trace")]
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "warn_default_encoding",
+            "-W",
+            "error::EncodingWarning",
+            "-c",
+            script,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.returncode == 0, result.stderr
