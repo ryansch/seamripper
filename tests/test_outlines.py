@@ -1,9 +1,9 @@
 import pytest
 from pdfgen import make_pdf, square_ops
-from shapely.affinity import translate
+from shapely.affinity import rotate, translate
 from shapely.geometry import Polygon
 
-from seamripper.outlines import Outline, chain_outlines, dedupe
+from seamripper.outlines import JoinError, Outline, chain_outlines, dedupe, join_at_dashes
 from seamripper.pdfpaths import Stroke, read_strokes
 
 PAGE = (205.9, 269.4)
@@ -238,3 +238,98 @@ def test_dedupe_keeps_different_shapes():
 def test_dedupe_records_page_overlap_from_chaining():
     on = chain_outlines([_s((150, 20), (230, 20), (190, 100), closed=True)], PAGE)[0]
     assert on.page_overlap == pytest.approx((205.9 - 150) * 80)
+
+
+def _rotated_outline(polygon, dash, angle, dx, dy):
+    """An Outline of `polygon` with dashed edge `dash`, rotated about the origin and moved."""
+    moved = translate(rotate(polygon, angle, origin=(0, 0)), dx, dy)
+    ends = translate(rotate(Polygon([*dash, dash[0]]), angle, origin=(0, 0)), dx, dy)
+    a, b = list(ends.exterior.coords)[:2]
+    return Outline(0, moved, [(a, b)])
+
+
+def _body(dash_len=40.0):
+    """A 40 x 60 body (x 0..40, y 30..90) whose top edge is dashed (centred)."""
+    inset = (40 - dash_len) / 2
+    body = Polygon([(0, 30), (40, 30), (40, 90), (0, 90)])
+    return Outline(0, body, [((inset, 30), (40 - inset, 30))])
+
+
+def _neck(dash_len=40.0, angle=30.0):
+    """A 40 x 30 neck whose bottom edge is dashed, rotated and placed elsewhere."""
+    neck = Polygon([(0, 0), (40, 0), (40, 30), (0, 30)])
+    inset = (40 - dash_len) / 2
+    return _rotated_outline(neck, ((inset, 30), (40 - inset, 30)), angle, 150, 70)
+
+
+def test_join_at_dashes_joins_rotated_neck_to_body():
+    body = _body()
+    neck = _neck()
+    joined = join_at_dashes(moving=neck, fixed=body)
+    assert isinstance(joined, Polygon)
+    minx, miny, maxx, maxy = joined.bounds
+    assert maxx - minx == pytest.approx(40, abs=0.05)
+    assert maxy - miny == pytest.approx(90, abs=0.05)
+    assert (minx, miny) == pytest.approx((0, 0), abs=0.05)  # fixed did not move
+    assert joined.area == pytest.approx(3600, rel=0.005)
+
+
+def test_join_at_dashes_keeps_fixed_orientation_when_body_moves():
+    joined = join_at_dashes(moving=_body(), fixed=_neck())
+    neck = _neck().polygon
+    assert joined.area == pytest.approx(3600, rel=0.005)
+    # the neck stays where it was printed, and the body lies outside it
+    assert joined.intersection(neck).area == pytest.approx(neck.area, rel=0.005)
+
+
+def test_join_at_dashes_never_reflects():
+    # an asymmetric body (notch on its lower left), rotated 50 degrees before joining
+    body = Polygon([(0, 30), (40, 30), (40, 90), (20, 90), (20, 70), (0, 70)])
+    moving = _rotated_outline(body, ((0, 30), (40, 30)), 50, -20, 10)
+    fixed = _neck(angle=0.0)  # x 150..190, y 70..100, dashed bottom edge
+    joined = join_at_dashes(moving=moving, fixed=fixed)
+    expected = translate(Polygon([(0, 0), (40, 0), (40, 90), (20, 90), (20, 70), (0, 70)]), 150, 70)
+    assert joined.symmetric_difference(expected).area < 0.005 * expected.area
+
+
+@pytest.mark.parametrize(("neck_len", "ok"), [(41.5, False), (40.6, True)])
+def test_join_at_dashes_checks_dash_lengths(neck_len, ok):
+    body = _body(40.0)
+    neck = Outline(
+        0, Polygon([(0, 0), (41.5, 0), (41.5, 30), (0, 30)]), [((0, 30), (neck_len, 30))]
+    )
+    if ok:
+        join_at_dashes(moving=neck, fixed=body, len_tol_mm=1.0)
+    else:
+        with pytest.raises(JoinError):
+            join_at_dashes(moving=neck, fixed=body, len_tol_mm=1.0)
+
+
+def test_join_at_dashes_requires_a_dashed_edge():
+    plain = Outline(0, Polygon([(0, 0), (40, 0), (40, 30), (0, 30)]), [])
+    with pytest.raises(JoinError):
+        join_at_dashes(moving=plain, fixed=_body())
+
+
+def test_join_at_dashes_ignores_zero_length_dashed_edges():
+    body = _body()
+    body.dashed_edges.append(((5, 50), (5.0001, 50)))
+    joined = join_at_dashes(moving=_neck(), fixed=body)
+    assert joined.area == pytest.approx(3600, rel=0.005)
+
+
+def test_join_at_dashes_rejects_two_dashed_edges():
+    body = _body()
+    body.dashed_edges.append(((0, 90), (40, 90)))
+    with pytest.raises(JoinError):
+        join_at_dashes(moving=_neck(), fixed=body)
+
+
+def test_join_at_dashes_closes_slit_where_dash_stops_short_of_the_sides():
+    # As in the real file: the dash stops 4 mm short of the right side, and the two
+    # parts bridge that gap differently, leaving a thin wedge between them at the seam.
+    neck = Outline(0, Polygon([(0, 0), (40, 0), (40, 30), (0, 30)]), [((0, 30), (36, 30))])
+    body = Polygon([(0, 30), (36, 30), (40, 30.8), (40, 90), (0, 90)])
+    joined = join_at_dashes(moving=Outline(0, body, [((0, 30), (36, 30))]), fixed=neck)
+    assert len(joined.exterior.coords) - 1 == 4  # a clean 40 x 90 rectangle, no notch
+    assert joined.area == pytest.approx(3600, abs=0.01)

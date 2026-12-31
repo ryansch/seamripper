@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 from shapely import make_valid
-from shapely.affinity import translate
+from shapely.affinity import rotate, translate
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 from seamripper.pdfpaths import Stroke
 
@@ -27,6 +28,13 @@ _MAX_SEARCH_STEPS = 10_000  # backtracking budget per starting stroke
 _RECT_FILL = 0.98  # polygon area / bbox area at or above this → axis-aligned rectangle
 _SQUARE_REL_TOL = 0.02  # |w - h| within this fraction of the larger side → square
 _FRAME_FRACTION = 0.9
+_MIN_DASH_MM = 1.0  # shorter dashed edges (a self-closed dashed stroke) are ignored
+# Grow then shrink by this (mitred, so corners stay sharp) to close the seam of a join:
+# where a dash stops short of the solid sides, the parts bridge that gap differently and
+# leave a thin wedge (≤ ~1 mm wide on the real file) between them.
+_SEAM_CLOSE_MM = 1.0
+_SEAM_MITRE_LIMIT = 10.0
+_JOIN_AREA_REL_TOL = 0.005
 
 
 @dataclass
@@ -283,3 +291,58 @@ def _congruent(a: Polygon, b: Polygon, tol: float) -> bool:
     a0 = translate(a, -a.bounds[0], -a.bounds[1])
     b0 = translate(b, -b.bounds[0], -b.bounds[1])
     return a0.exterior.hausdorff_distance(b0.exterior) < tol
+
+
+class JoinError(Exception):
+    """Two parts can't be joined at their dashed lines."""
+
+
+def join_at_dashes(moving: Outline, fixed: Outline, len_tol_mm: float = 1.0) -> Polygon:
+    """Join two parts along their matching dashed lines into one polygon.
+
+    `moving` is rotated and translated (never reflected) so that its dashed edge's
+    midpoint and direction match `fixed`'s, with its interior on the far side of the
+    line; `fixed` keeps its printed position and orientation. The union is closed by a
+    mitred grow-and-shrink of `_SEAM_CLOSE_MM`, which also fills any gap narrower than
+    twice that elsewhere on the outline. Raises `JoinError` unless the result is one
+    polygon whose area matches the parts' within 0.5%.
+    """
+    a = _the_dash(moving, "moving")
+    b = _the_dash(fixed, "fixed")
+    len_a, len_b = _dist(*a), _dist(*b)
+    if abs(len_a - len_b) > len_tol_mm:
+        raise JoinError(f"dashed lines differ in length: {len_a:.2f} mm and {len_b:.2f} mm")
+    candidates = [_align(moving.polygon, a, b), _align(moving.polygon, a, (b[1], b[0]))]
+    # interiors on opposite sides of the line ⇔ the parts don't overlap
+    placed = min(candidates, key=lambda p: p.intersection(fixed.polygon).area)
+
+    style = {"join_style": "mitre", "mitre_limit": _SEAM_MITRE_LIMIT}
+    grown = unary_union(
+        [placed.buffer(_SEAM_CLOSE_MM, **style), fixed.polygon.buffer(_SEAM_CLOSE_MM, **style)]
+    )
+    joined = grown.buffer(-_SEAM_CLOSE_MM, **style)
+    if not isinstance(joined, Polygon):
+        raise JoinError(f"joined parts form {joined.geom_type}, not one polygon")
+    expected = moving.polygon.area + fixed.polygon.area
+    if abs(joined.area - expected) > _JOIN_AREA_REL_TOL * expected:
+        raise JoinError(
+            f"joined area {joined.area:.1f} mm² differs from the parts' {expected:.1f} mm²"
+        )
+    return joined
+
+
+def _the_dash(outline: Outline, name: str) -> Edge:
+    dashes = [e for e in outline.dashed_edges if _dist(*e) >= _MIN_DASH_MM]
+    if len(dashes) != 1:
+        raise JoinError(f"{name} part has {len(dashes)} dashed edges, expected exactly one")
+    return dashes[0]
+
+
+def _align(polygon: Polygon, src: Edge, dst: Edge) -> Polygon:
+    """Rotate and translate `polygon` so edge `src` lies along `dst` (midpoints coincide)."""
+    (p, q), (r, s) = src, dst
+    angle = math.atan2(s[1] - r[1], s[0] - r[0]) - math.atan2(q[1] - p[1], q[0] - p[0])
+    mid_src = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+    mid_dst = ((r[0] + s[0]) / 2, (r[1] + s[1]) / 2)
+    turned = rotate(polygon, angle, origin=mid_src, use_radians=True)
+    return translate(turned, mid_dst[0] - mid_src[0], mid_dst[1] - mid_src[1])
