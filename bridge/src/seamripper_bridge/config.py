@@ -36,6 +36,8 @@ def _int_list(path: Path, key: str, value: object) -> frozenset[int]:
 def _path(path: Path, key: str, value: object) -> Path:
     if not isinstance(value, str) or not value:
         raise ConfigError(f"In {path}, {key} must be a path in quotes.")
+    if not Path(value).is_absolute():
+        raise ConfigError(f"In {path}, {key} must be a full path starting with /.")
     return Path(value)
 
 

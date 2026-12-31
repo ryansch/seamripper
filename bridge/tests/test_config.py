@@ -64,6 +64,8 @@ def test_empty_file_is_defaults(tmp_path):
         ('enabled = "send"', "enabled"),
         ("ready_values = [true]", "ready_values"),
         ("state_dir = 5", "state_dir"),
+        ('state_dir = "var/lib/bridge"', "state_dir"),
+        ('tokens = "tokens.toml"', "tokens"),
         ("port = ", "config.toml"),
     ],
 )

@@ -25,7 +25,7 @@ class Tokens:
         self._laptops: dict[str, str] = {}
 
     def add(self, name: str) -> str:
-        if not NAME.match(name):
+        if not NAME.fullmatch(name):
             raise TokensError(
                 f'"{name}" can\'t be a laptop name; use up to 32 lowercase letters, '
                 'digits and dashes, like "ryan".'
@@ -83,7 +83,7 @@ class Tokens:
             raise TokensError(f"Can't read {self.path}: {e}.") from e
         laptops = data.get("laptops", {})
         if not isinstance(laptops, dict) or not all(
-            NAME.match(name) and isinstance(token, str) and TOKEN.match(token)
+            NAME.fullmatch(name) and isinstance(token, str) and TOKEN.fullmatch(token)
             for name, token in laptops.items()
         ):
             raise TokensError(
@@ -94,17 +94,33 @@ class Tokens:
     def _write(self, laptops: dict[str, str]) -> None:
         lines = ["[laptops]"] + [f'{name} = "{laptops[name]}"' for name in sorted(laptops)]
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
+        fd_open = True
         try:
             os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "w") as f:
+            self._keep_owner(fd)
+            f = os.fdopen(fd, "w")
+            fd_open = False
+            with f:
                 f.write("\n".join(lines) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self.path)
         except BaseException:
+            if fd_open:
+                os.close(fd)
             try:
                 os.unlink(tmp)
             except FileNotFoundError:
                 pass
             raise
         self._seen = None
+
+    def _keep_owner(self, fd: int) -> None:
+        """As root (e.g. under sudo), give the new file the owner the service user set up."""
+        if os.geteuid() != 0:
+            return
+        try:
+            st = os.stat(self.path)
+        except FileNotFoundError:
+            st = os.stat(self.path.parent)
+        os.fchown(fd, st.st_uid, st.st_gid)

@@ -1,5 +1,7 @@
 import os
 import stat
+import tempfile
+from pathlib import Path
 
 import pytest
 from seamripper_bridge import cli
@@ -53,7 +55,9 @@ def test_file_is_private(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["tokens.toml"]
 
 
-@pytest.mark.parametrize("name", ["Ryan Laptop", "", "-ryan", "a" * 33, 'ry"an'])
+@pytest.mark.parametrize(
+    "name", ["Ryan Laptop", "", "-ryan", "a" * 33, 'ry"an', "ryan\n", "wife\n"]
+)
 def test_bad_names_are_refused(tmp_path, name):
     tokens = Tokens(tmp_path / "tokens.toml")
     with pytest.raises(TokensError):
@@ -77,6 +81,8 @@ def test_adding_an_existing_name_is_refused(tmp_path):
         '[laptops]\nryan = "a\\"b"\n',
         "[laptops]\nryan = 5\n",
         'laptops = "ryan"\n',
+        '[laptops]\n"ryan\\n" = "abc"\n',
+        '[laptops]\nryan = "abc\\n"\n',
     ],
 )
 def test_a_broken_file_is_a_plain_error(tmp_path, text):
@@ -85,6 +91,103 @@ def test_a_broken_file_is_a_plain_error(tmp_path, text):
     with pytest.raises(TokensError) as caught:
         Tokens(path).names()
     assert "\n" not in str(caught.value)
+
+
+def test_a_refused_trailing_newline_name_leaves_the_file_readable(tmp_path):
+    path = tmp_path / "tokens.toml"
+    tokens = Tokens(path)
+    token = tokens.add("ryan")
+    with pytest.raises(TokensError):
+        tokens.add("wife\n")
+    fresh = Tokens(path)
+    assert fresh.names() == ["ryan"]
+    assert fresh.who(token) == "ryan"
+
+
+def capture_fchown(monkeypatch, euid):
+    calls = []
+    monkeypatch.setattr(os, "geteuid", lambda: euid)
+    monkeypatch.setattr(os, "fchown", lambda fd, uid, gid: calls.append((uid, gid)))
+    return calls
+
+
+def test_as_root_a_rewrite_keeps_the_files_owner(tmp_path, monkeypatch):
+    path = tmp_path / "tokens.toml"
+    Tokens(path).add("ryan")
+    real_stat = os.stat
+
+    def fake_stat(p, *args, **kwargs):
+        st = real_stat(p, *args, **kwargs)
+        if Path(p) == path:
+            fields = list(st)
+            fields[stat.ST_UID], fields[stat.ST_GID] = 1234, 5678
+            return os.stat_result(fields)
+        return st
+
+    monkeypatch.setattr(os, "stat", fake_stat)
+    calls = capture_fchown(monkeypatch, 0)
+    Tokens(path).add("wife")
+    assert calls == [(1234, 5678)]
+
+
+def test_as_root_a_new_file_gets_the_directorys_owner(tmp_path, monkeypatch):
+    path = tmp_path / "tokens.toml"
+    real_stat = os.stat
+
+    def fake_stat(p, *args, **kwargs):
+        st = real_stat(p, *args, **kwargs)
+        if Path(p) == tmp_path:
+            fields = list(st)
+            fields[stat.ST_UID], fields[stat.ST_GID] = 111, 222
+            return os.stat_result(fields)
+        return st
+
+    monkeypatch.setattr(os, "stat", fake_stat)
+    calls = capture_fchown(monkeypatch, 0)
+    Tokens(path).add("ryan")
+    assert calls == [(111, 222)]
+
+
+def test_not_as_root_ownership_is_left_alone(tmp_path, monkeypatch):
+    calls = capture_fchown(monkeypatch, 1000)
+    Tokens(tmp_path / "tokens.toml").add("ryan")
+    assert calls == []
+
+
+def test_no_fd_or_temp_file_leaks_when_fchmod_fails(tmp_path, monkeypatch):
+    closed = []
+    real_close = os.close
+
+    def fail(fd, mode):
+        raise PermissionError(1, "Operation not permitted")
+
+    def track_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    opened = []
+    real_mkstemp = tempfile.mkstemp
+
+    def track_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        opened.append(fd)
+        return fd, name
+
+    monkeypatch.setattr(os, "fchmod", fail)
+    monkeypatch.setattr(os, "close", track_close)
+    monkeypatch.setattr(tempfile, "mkstemp", track_mkstemp)
+    with pytest.raises(PermissionError):
+        Tokens(tmp_path / "tokens.toml").add("ryan")
+    assert opened and opened[0] in closed
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_add_laptop_help_mentions_sudo_and_the_service_user(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["add-laptop", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "sudo" in out
+    assert "service user" in out
 
 
 def config_for(tmp_path):

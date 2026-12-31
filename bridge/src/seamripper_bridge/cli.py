@@ -25,7 +25,16 @@ def _parser() -> argparse.ArgumentParser:
         )
         return sub
 
-    command("add-laptop", "make a token for a laptop and show it once").add_argument("name")
+    add = command(
+        "add-laptop",
+        "make a token for a laptop and show it once "
+        "(run it with sudo or as the service user; the file keeps its owner)",
+    )
+    add.description = (
+        "Make a token for a laptop and show it once. Run it with sudo or as the service user; "
+        "the tokens file keeps its owner either way."
+    )
+    add.add_argument("name")
     command("list-laptops", "show the laptops that have tokens")
     command("remove-laptop", "take a laptop's token away").add_argument("name")
     # `serve` is added in Task 8.
