@@ -12,8 +12,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 ACK = "@BCCL ACK"
+_FCMDOWNLOAD = "@BCCL EXECUTE FUNCTION=FCMDOWNLOAD "
 _ALLOWED_PREFIXES = (
-    "@BCCL EXECUTE FUNCTION=FCMDOWNLOAD ",
+    _FCMDOWNLOAD,
     "@BCCL EXECUTE FUNCTION=PCSCAN ",
 )
 _DATA_SLICE = 1024 * 1024
@@ -70,8 +71,8 @@ def guard(text: str) -> None:
     """Raise `Forbidden` unless `text` is one of the commands the bridge may send."""
     if "FIRMUPDATE" in text.upper():
         raise Forbidden("firmware update commands are never sent")
-    if any(c in text for c in "\r\n\0"):
-        raise Forbidden("a command must be a single line")
+    if any(not " " <= c <= "~" for c in text):
+        raise Forbidden("a command may only hold printable ASCII")
     if text != ACK and not text.startswith(_ALLOWED_PREFIXES):
         raise Forbidden(f"not a command the bridge sends: {text!r}")
 
@@ -79,8 +80,11 @@ def guard(text: str) -> None:
 def write_command(out: Callable[[bytes], None], text: str, data: bytes | None = None) -> None:
     """Write one command to bulk OUT through `out`: each token, then `data`, then `\\r`."""
     guard(text)
-    if data is not None and not text.endswith("DATA="):
-        raise ValueError("data can only follow a command ending in DATA=")
+    if data is not None:
+        if not (text.startswith(_FCMDOWNLOAD) and text.endswith("DATA=")):
+            raise ValueError("data can only follow an FCMDOWNLOAD command ending in DATA=")
+        if _parse_fields(text.split(" ")).get("SIZE") != str(len(data)):
+            raise ValueError(f"the command's SIZE does not match the {len(data)} data bytes")
     for token in split_tokens(text):
         out(token)
     if data is not None:

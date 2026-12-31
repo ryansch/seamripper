@@ -93,6 +93,9 @@ def test_scan_geometry_unknown_mat():
         "@BCCL ACK\r",
         "@BCCL EXECUTE FUNCTION=PCSCAN RESOLUTION=200\n",
         "@BCCL EXECUTE FUNCTION=FCMDOWNLOAD SIZE=1\x00 DATA=",
+        "@BCCL EXECUTE FUNCTION=PCSCAN RESOLUTION=200\tFORMAT=RGB",
+        "@BCCL EXECUTE FUNCTION=PCSCAN \x1b[0m",
+        "@BCCL EXECUTE FUNCTION=PCSCAN RESOLUTION=200 FORMAT=RGB\u00e9",
     ],
 )
 def test_guard_refuses(text):
@@ -132,6 +135,22 @@ def test_write_command_rejects_data_without_DATA():
     out = Recorder()
     with pytest.raises(ValueError):
         write_command(out, ACK, b"x")
+    assert out.writes == []
+
+
+def test_write_command_sends_data_only_with_FCMDOWNLOAD():
+    out = Recorder()
+    with pytest.raises(ValueError):
+        write_command(out, "@BCCL EXECUTE FUNCTION=PCSCAN DATA=", b"x")
+    assert out.writes == []
+
+
+def test_write_command_needs_SIZE_to_match_the_data():
+    out = Recorder()
+    with pytest.raises(ValueError):
+        write_command(out, fcm_header(10), b"abc")
+    with pytest.raises(ValueError):
+        write_command(out, "@BCCL EXECUTE FUNCTION=FCMDOWNLOAD DATA=", b"abc")
     assert out.writes == []
 
 
