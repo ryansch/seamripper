@@ -1,6 +1,7 @@
 import http.client
 import json
 import logging
+import socket
 import threading
 import time
 import urllib.error
@@ -141,6 +142,7 @@ def test_only_bearer_tokens_count(bridge):
     status, body = bridge.request(
         "GET", "/v1/cutter", token=False, headers={"Authorization": f"Basic {bridge.token}"}
     )
+    check("GET", "/v1/cutter", status, body)
     assert (status, body["error"]) == (401, "unauthorized")
 
 
@@ -159,6 +161,7 @@ def test_an_unreadable_tokens_file_is_unauthorized(bridge, monkeypatch):
 
     monkeypatch.setattr(bridge.tokens, "who", unreadable)
     status, body = bridge.request("GET", "/v1/cutter")
+    check("GET", "/v1/cutter", status, body)
     assert status == 401
     assert body["error"] == "unauthorized"
 
@@ -228,6 +231,24 @@ def test_cutter_unplugged_during_the_reads(bridge, monkeypatch):
     check("GET", "/v1/cutter", status, body)
     assert body["connected"] is False
     assert body["usb"] is None and body["identity"] is None
+
+
+def test_cutter_unplugged_during_the_ready_read(bridge, monkeypatch):
+    def ready_byte():
+        bridge.fake.absent = True
+        return Cutter.ready_byte(bridge.cutter)
+
+    monkeypatch.setattr(bridge.cutter, "ready_byte", ready_byte)
+    status, body = bridge.request("GET", "/v1/cutter")
+    check("GET", "/v1/cutter", status, body)
+    assert body == {
+        "connected": False,
+        "usb": None,
+        "identity": None,
+        "ready": None,
+        "ready_raw": None,
+        "busy": False,
+    }
 
 
 def hold_a_job(bridge):
@@ -350,6 +371,7 @@ def test_send_without_a_length_is_a_bad_request(bridge):
 
 def test_send_name_is_decoded_cleaned_and_cut_to_80(bridge):
     status, job = bridge.send(name="Kate’s\x07 mat " + "é" * 100)
+    check("POST", "/v1/sends", status, job)
     assert status == 202
     assert job["name"] == ("Kate’s mat " + "é" * 100)[:80]
     assert len(job["name"]) == 80
@@ -376,6 +398,7 @@ def test_scan_then_image(bridge):
 
 def test_scan_dpi_defaults_to_300(bridge):
     status, job = bridge.scan({"mat": "12x12"})
+    check("POST", "/v1/scans", status, job)
     assert status == 202
     assert job["dpi"] == 300
     bridge.wait("scan", job["id"])
@@ -437,6 +460,8 @@ def test_jobs_of_the_other_kind_are_not_found(bridge):
         f"/v1/scans/{send['id']}/image",
     ):
         status, body = bridge.request("GET", path)
+        template = "/v1/scans/{id}/image" if path.endswith("/image") else "/v1/sends/{id}"
+        check("GET", template, status, body)
         assert (status, body["error"]) == (404, "not_found"), path
 
 
@@ -462,7 +487,21 @@ def test_unknown_jobs_paths_and_methods(bridge):
 
 def test_unknown_paths_still_need_a_token(bridge):
     status, body = bridge.request("DELETE", "/v1/sends", token=False)
+    check("GET", "/v1/sends/{id}", status, body)
     assert (status, body["error"]) == (401, "unauthorized")
+
+
+def test_an_unparseable_target_is_still_a_json_answer(bridge):
+    with socket.create_connection(("127.0.0.1", bridge.port), timeout=10) as sock:
+        sock.sendall(
+            f"GET http://[/x HTTP/1.1\r\nAuthorization: Bearer {bridge.token}\r\n"
+            "Connection: close\r\n\r\n".encode()
+        )
+        resp = http.client.HTTPResponse(sock)
+        resp.begin()
+        body = json.loads(resp.read())
+    check("GET", "/v1/sends/{id}", resp.status, body)
+    assert (resp.status, body["error"]) == (404, "not_found")
 
 
 def test_head_gets_no_body(bridge):

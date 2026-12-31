@@ -48,6 +48,9 @@ class BridgeServer(ThreadingHTTPServer):
         self.tokens = tokens
         self._seen_lock = threading.Lock()
         self._seen: dict = {"usb": None, "identity": None}
+        # Held while GET /v1/cutter reads an idle cutter and while a job is submitted, so no
+        # job can start between that GET's busy check and its USB reads.
+        self.idle_reads = threading.Lock()
         super().__init__(address, Handler)
 
     def server_bind(self):
@@ -92,6 +95,15 @@ def _clean_name(raw: str | None) -> str:
 
 def _printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def _split(target: str) -> tuple[str, str]:
+    """The request target's path and query; a target urlsplit can't parse is all path."""
+    try:
+        url = urlsplit(target)
+    except ValueError:
+        return target, ""
+    return url.path, url.query
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -206,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(code, {"error": error, "message": "bobbin couldn't read that request."})
 
     def _path_only(self) -> str:
-        return _printable(urlsplit(getattr(self, "path", "")).path)
+        return _printable(_split(getattr(self, "path", ""))[0])
 
     def log_request(self, code="-", size="-"):
         status = getattr(code, "value", code)
@@ -220,8 +232,8 @@ class Handler(BaseHTTPRequestHandler):
     # Routing
 
     def _route(self) -> None:
-        url = urlsplit(self.path)
-        parts = url.path.split("/")[1:]  # "/v1/sends/x" -> ["v1", "sends", "x"]
+        path, query = _split(self.path)
+        parts = path.split("/")[1:]  # "/v1/sends/x" -> ["v1", "sends", "x"]
         method = self.command
         if method == "GET" and parts == ["v1", "health"]:
             self._send_json(200, {"server_version": __version__, "contract": CONTRACT})
@@ -233,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and route == ["cutter"]:
             self._send_json(200, self._cutter_status())
         elif method == "POST" and route == ["sends"]:
-            self._create_send(url.query)
+            self._create_send(query)
         elif method == "POST" and route == ["scans"]:
             self._create_scan()
         elif method == "GET" and len(route) == 2 and route[0] in ("sends", "scans"):
@@ -278,19 +290,21 @@ class Handler(BaseHTTPRequestHandler):
             return fn()
 
         try:
-            if not read(server.cutter.connected):
-                server.remember(usb=None, identity=None)
-                return body
-            usb = read(server.cutter.usb_info)
-            server.remember(usb=usb)
-            identity = None
-            if "identify" in enabled:
-                identity = read(server.cutter.identify)
-                server.remember(identity=identity)
-            body.update(connected=True, usb=usb, identity=identity)
-            if "ready" in enabled:
-                raw = read(server.cutter.ready_byte)
-                body.update(ready=raw in server.config.ready_values, ready_raw=raw)
+            with server.idle_reads:
+                if not read(server.cutter.connected):
+                    server.remember(usb=None, identity=None)
+                    return body
+                usb = read(server.cutter.usb_info)
+                server.remember(usb=usb)
+                identity = None
+                if "identify" in enabled:
+                    identity = read(server.cutter.identify)
+                    server.remember(identity=identity)
+                ready = raw = None
+                if "ready" in enabled:
+                    raw = read(server.cutter.ready_byte)
+                    ready = raw in server.config.ready_values
+            body.update(connected=True, usb=usb, identity=identity, ready=ready, ready_raw=raw)
             return body
         except _Busy:
             seen = server.seen()
@@ -318,7 +332,8 @@ class Handler(BaseHTTPRequestHandler):
             raise BridgeError.bad_request("Give the cut file a name in the Seamripper-Name header.")
         force = parse_qs(query).get("force", [""])[-1].lower() == "true"
         data = self._read_body(MAX_FCM)
-        job = self.server.jobs.submit_send(data, name, self._laptop, force)
+        with self.server.idle_reads:
+            job = self.server.jobs.submit_send(data, name, self._laptop, force)
         self._send_json(202, job.to_json())
 
     def _create_scan(self) -> None:
@@ -332,7 +347,8 @@ class Handler(BaseHTTPRequestHandler):
         dpi = request.get("dpi", 300)
         if not isinstance(dpi, int) or isinstance(dpi, bool):
             raise BridgeError.bad_request("That scan resolution isn't available.")
-        job = self.server.jobs.submit_scan(request["mat"], dpi, self._laptop)
+        with self.server.idle_reads:
+            job = self.server.jobs.submit_scan(request["mat"], dpi, self._laptop)
         self._send_json(202, job.to_json())
 
     def _job(self, kind: str, job_id: str):
