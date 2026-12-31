@@ -268,6 +268,12 @@ def _dedupe(shapes: list[_Shape]) -> tuple[list[_Shape], list[_Shape]]:
         if key[1] is None:
             unlabelled.extend(kept)
             continue
+        counts = {s.labels.count for s in group}
+        if len(counts) > 1:
+            pages = ", ".join(str(s.outline.page + 1) for s in group)
+            raise PatternError(
+                f"{_who(group[0])}: copies give different cut/trace counts (pages {pages})"
+            )
         if len(kept) > 1:
             pages = ", ".join(str(s.outline.page + 1) for s in kept)
             raise PatternError(
@@ -310,6 +316,12 @@ def _pieces(labelled: list[_Shape], unlabelled: list[_Shape]) -> list[Piece]:
         except JoinError as e:
             raise PatternError(f"{_who(partner)}: {e}") from e
         taken.add(id(partner))
+    for s in labelled:
+        if _dashes(s.outline) and id(s) not in taken:
+            # Saving it alone would leave half a piece with an open dashed edge.
+            raise PatternError(
+                f"{_who(s)}: dashed edge on page {s.outline.page + 1} has no matching part"
+            )
     return [
         Piece(
             size=s.size,

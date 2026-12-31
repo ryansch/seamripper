@@ -140,24 +140,29 @@ def make_goose_pdf(
     *,
     extra_circle: bool = False,
     neighbour_labels: bool = False,
+    drop_neck: bool = False,
 ) -> Path:
     """Write the goose fixture. `break_join` shortens the body's dashed edge by 2 mm.
 
     `extra_circle` adds an unlabelled 40 x 40 mm circle on page 1. `neighbour_labels`
     adds page 4 (18.5in), where beak 2B closes only on page 4 (its bbox centre off that
-    page), while its labels and its left stroke are printed only on page 3.
+    page), while its labels and its left stroke are printed only on page 3. `drop_neck`
+    leaves out the neck part (its strokes and letters), so the body has no partner.
     """
     squares = square_pair(scale_square)
+    neck = (
+        polyline(NECK)
+        + polyline(NECK_DASH, dashed=True)
+        + text((135.0, 60.0), "A")
+        + text((140.0, 85.0), "B")
+    )
 
     page1 = (
         text((28.0, 50.0), "15\\224 / 38 cm")
         + text((8.0, 19.0), "Goose Pattern")
         + text((8.0, 36.0), "by")
         + squares
-        + polyline(NECK)
-        + polyline(NECK_DASH, dashed=True)
-        + text((135.0, 60.0), "A")
-        + text((140.0, 85.0), "B")
+        + ("" if drop_neck else neck)
         + _beak()
         + polyline(LEG, closed=True)
         + text((80.0, 232.0), "3", angle=90)

@@ -155,3 +155,17 @@ def test_part_without_a_labelled_partner_is_an_error(tmp_path):
         PatternError, match="15in: piece part on page 1 has no matching dashed edge"
     ):
         read_pattern(make_pdf(tmp_path / "g.pdf", [page]), "g")
+
+
+def test_body_without_its_neck_is_refused(tmp_path):
+    with pytest.raises(
+        PatternError, match="15in 1 BODY: dashed edge on page 2 has no matching part"
+    ):
+        read_pattern(make_goose_pdf(tmp_path / "g.pdf", drop_neck=True), "g")
+
+
+def test_copies_with_different_counts_are_an_error(tmp_path):
+    page1 = HEADING + square_pair(1.0) + _labelled(SQUARE, "2A")
+    page2 = square_pair(1.0) + _labelled(SQUARE, "2A").replace("(CUT 1)", "(CUT 2)")
+    with pytest.raises(PatternError, match="15in 2A BEAK: copies give different cut/trace counts"):
+        read_pattern(make_pdf(tmp_path / "g.pdf", [page1, page2]), "g")
