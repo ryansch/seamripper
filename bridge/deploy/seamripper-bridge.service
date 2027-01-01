@@ -1,0 +1,26 @@
+[Unit]
+Description=seamripper cutter bridge (Brother ScanNCut over USB)
+Wants=network-online.target
+After=network-online.target
+Wants=time-sync.target
+After=time-sync.target
+
+[Service]
+Type=simple
+User=seamripper-bridge
+Group=seamripper-bridge
+SupplementaryGroups=scanncut
+ExecStart=/opt/seamripper-bridge/bin/seamripper-bridge serve
+StateDirectory=seamripper-bridge
+Restart=on-failure
+# Exit status 2 is a bad config or setup: stop once instead of restarting.
+RestartPreventExitStatus=2
+# A stop waits for a running send or scan (scans allow up to 5 minutes) instead of killing it.
+TimeoutStopSec=6min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/seamripper-bridge /etc/seamripper-bridge
+
+[Install]
+WantedBy=multi-user.target

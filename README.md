@@ -59,6 +59,32 @@ This lays out every copy ("cut 2" gives one copy as printed and one mirrored), s
 marked "trace by hand", and never rescales. If the pieces need more than one mat, it writes
 `goose-1.svg`, `goose-2.svg` and so on, and says which pieces are on each. Cut the files at 100%.
 
+### Sending to the cutter
+
+The cutter stays plugged into bobbin, a small computer that runs the cutter bridge
+(`seamripper-bridge`). bobbin must be switched on and on the Wi-Fi for these commands.
+
+Once per Mac, get a token on bobbin with `seamripper-bridge add-laptop`, then:
+
+```sh
+seamripper cutter setup
+```
+
+It asks for the bridge address (`http://bobbin.local:8125` unless yours differs) and the token,
+saves them in `~/Library/Application Support/seamripper/config.toml`, and checks the bridge.
+
+```sh
+seamripper cutter                                  # connected? ready? which machine
+seamripper send goose-1.fcm                        # then press Start on the machine
+seamripper scan --mat 12x12 --out mat.png          # --dpi 300 by default
+```
+
+seamripper doesn't write `.fcm` files yet (FCM export is the next milestone), so `send` needs
+one made elsewhere for now.
+
+`send` refuses a mat sent in the last 10 minutes; it asks before sending again, or pass
+`--force`. Each command takes `--bridge URL` to use another bridge for one run.
+
 ### The library
 
 Pieces are kept in `~/Documents/seamripper/Library`. Every command except `calibrate` takes

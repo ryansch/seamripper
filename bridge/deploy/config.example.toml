@@ -1,0 +1,26 @@
+# seamripper-bridge settings. Copy to /etc/seamripper-bridge/config.toml.
+# Every key is shown with its default value; a missing key takes its default.
+# With no config file at all, every cutter command is off.
+
+# The port the bridge listens on (all interfaces).
+port = 8125
+
+# Where the bridge keeps its send history (sends.json) and scan images.
+state_dir = "/var/lib/seamripper-bridge"
+
+# The laptops' tokens, made with `seamripper-bridge add-laptop <name>`.
+tokens = "/etc/seamripper-bridge/tokens.toml"
+
+# The cutter commands that are switched on: identify, ready, send, scan.
+# Default: none. Each one is switched on only after the owner says yes to its first run.
+# send and scan need ready too. send stays off until checklist step 10 (the first send).
+enabled = ["identify", "ready", "scan"]
+
+# Ready-byte values that mean "on the Home screen, safe to send or scan".
+# 1 is the value seen on the Home screen (2026-12-31).
+ready_values = [1]
+
+# Scan resolutions (dpi) the bridge accepts; each has been tried on the machine.
+# The bridge would also accept 600, but it hasn't been tried over USB: don't add it until the
+# owner says yes to trying it.
+scan_dpis = [100, 150, 200, 300, 400]
