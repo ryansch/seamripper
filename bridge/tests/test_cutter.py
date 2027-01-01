@@ -394,3 +394,155 @@ def test_send_unplug_on_first_file_byte_is_maybe_sent():
     fake, cutter = make()
     fake.unplug_after_out_bytes = len(fcm_header(len(FCM))) + 1
     raises_code("maybe_sent", cutter.send, FCM)
+
+
+# Final review fixes
+
+
+class _Boom(RuntimeError):
+    pass
+
+
+def _raise_after(fake, out_bytes):
+    """Make bulk_out raise a surprise once `out_bytes` bytes have gone out."""
+    real_bulk_out = fake.bulk_out
+
+    def bulk_out(data):
+        if fake.out_bytes + len(data) >= out_bytes:
+            raise _Boom("surprise")
+        real_bulk_out(data)
+
+    fake.bulk_out = bulk_out
+
+
+def test_send_surprise_after_first_file_byte_is_maybe_sent():
+    fake, cutter = make()
+    _raise_after(fake, len(fcm_header(len(FCM))) + 1)
+    # The surprise hits while writing the first file byte: that chunk was handed over.
+    error = raises_code("maybe_sent", cutter.send, FCM)
+    assert isinstance(error.__cause__, _Boom)
+
+
+def test_send_surprise_during_header_is_usb_error(caplog):
+    fake, cutter = make()
+    _raise_after(fake, 3)
+    raises_code("usb_error", cutter.send, FCM)
+    assert "surprise" in caplog.text
+
+
+def test_send_surprise_while_reading_replies_is_maybe_sent():
+    fake, cutter = make()
+
+    real_bulk_in = fake.bulk_in
+
+    def bulk_in(timeout_s):
+        if fake.received:  # the whole file went out
+            raise _Boom("surprise")
+        return real_bulk_in(timeout_s)
+
+    fake.bulk_in = bulk_in
+    raises_code("maybe_sent", cutter.send, FCM)
+
+
+STALE_SCAN = b"@BCCL COMPLETE FUNCTION=PCSCAN REASON=SUCCESS\r"
+
+
+def test_send_skips_a_complete_for_another_function(monkeypatch, caplog):
+    fake, cutter = make()
+    real_complete = fake._complete
+
+    def complete():
+        if fake._text.startswith(b"@BCCL EXECUTE FUNCTION=FCMDOWNLOAD"):
+            fake._queue(STALE_SCAN)
+        real_complete()
+
+    monkeypatch.setattr(fake, "_complete", complete)
+    text = cutter.send(FCM)
+    assert "FUNCTION=FCMDOWNLOAD" in text
+    assert "PCSCAN" in caplog.text
+
+
+def test_send_only_other_completes_is_not_success(monkeypatch):
+    fake, cutter = make()
+    fake.silent = True
+    real_complete = fake._complete
+
+    def complete():
+        real_complete()
+        fake._queue(STALE_SCAN)
+
+    monkeypatch.setattr(fake, "_complete", complete)
+    raises_code("maybe_sent", cutter.send, FCM)
+
+
+def test_send_drains_a_stale_reply_first(caplog):
+    fake, cutter = make()
+    fake._queue(b"@BCCL ACK\r", STALE_SCAN.replace(b"PCSCAN", b"FCMDOWNLOAD"))
+    fake.silent = True  # the real send gets no answer at all
+    raises_code("maybe_sent", cutter.send, FCM)
+    assert "FCMDOWNLOAD REASON=SUCCESS" in caplog.text
+
+
+def test_scan_drains_a_stale_reply_first(caplog):
+    fake, cutter = make()
+    fake._queue(b"@BCCL COMPLETE FUNCTION=PCSCAN REASON=NOTACCEPT\r")
+    assert cutter.scan("12x12", 100).width == 1168
+    assert "NOTACCEPT" in caplog.text
+
+
+def test_drain_stops_at_the_first_silence():
+    fake, cutter = make()
+    reads = []
+    real_bulk_in = fake.bulk_in
+
+    def bulk_in(timeout_s):
+        reads.append(timeout_s)
+        return real_bulk_in(timeout_s)
+
+    fake.bulk_in = bulk_in
+    fake.silent = True
+    raises_code("maybe_sent", cutter.send, FCM)
+    # One short drain read that timed out, then the reply reads with the long deadline.
+    assert reads[0] < 1
+    assert all(t > 1 for t in reads[1:2])
+
+
+class _FakeUsbError(Exception):
+    errno = None
+    backend_error_code = None
+
+
+class _FakeUsbTimeout(_FakeUsbError):
+    pass
+
+
+def _usb_transport(find):
+    from types import SimpleNamespace
+
+    from seamripper_bridge.transport import UsbTransport
+
+    transport = object.__new__(UsbTransport)
+    transport._core = SimpleNamespace(
+        USBError=_FakeUsbError, USBTimeoutError=_FakeUsbTimeout, find=find
+    )
+    transport._util = SimpleNamespace(dispose_resources=lambda dev: None)
+    transport._dev = None
+    return transport
+
+
+def test_usb_transport_maps_an_error_while_finding_the_device():
+    def find(**kwargs):
+        raise _FakeUsbError("access denied")
+
+    with pytest.raises(UsbFailure):
+        _usb_transport(find).bulk_out(b"x")
+
+
+def test_usb_transport_maps_a_gone_device_while_finding_it():
+    def find(**kwargs):
+        error = _FakeUsbError("no device")
+        error.backend_error_code = -4
+        raise error
+
+    with pytest.raises(CutterAbsent):
+        _usb_transport(find).control_in(0xA0, 1)

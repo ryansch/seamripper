@@ -111,9 +111,8 @@ class UsbTransport:
         Never used for bulk OUT, which must not send anything twice.
         """
         cached = self._dev is not None
-        dev = self._device()
         try:
-            return transfer(dev)
+            return transfer(self._device())
         except self._core.USBTimeoutError as e:
             if timeout_is_silence:
                 raise TimeoutError("no data from the cutter") from e
@@ -131,7 +130,10 @@ class UsbTransport:
             return False
 
     def usb_info(self) -> dict:
-        dev = self._device()
+        try:
+            dev = self._device()
+        except self._core.USBError as e:
+            raise self._failure(e) from e
 
         def text(name: str) -> str | None:
             try:

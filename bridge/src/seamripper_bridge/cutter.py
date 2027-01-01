@@ -5,6 +5,7 @@ sentence the Mac shows. A send that fails after any byte of the file went out is
 the cutter may already hold the mat.
 """
 
+import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -18,8 +19,14 @@ from .wire import ACK, Reply, ReplyReader, fcm_header, pcscan_command, scan_geom
 _READY = 0xA0
 _IDENTIFY = (("a1", 0xA1), ("firmware", 0xA2), ("a3", 0xA3), ("a4", 0xA4))
 _IDENTIFY_LENGTH = 32
+# Before a command, replies left over from an earlier exchange are read off and dropped.
+_DRAIN_READS = 16
+_DRAIN_TIMEOUT_S = 0.05
 # Errors from the link or the reply framing that mean "the cutter stopped making sense".
 _LINK_ERRORS = (UsbFailure, TimeoutError, ValueError)
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -32,6 +39,10 @@ class ScanResult:
 
 def _is_scan_complete(reply: Reply) -> bool:
     return reply.command == "COMPLETE" and reply.fields.get("FUNCTION") == "PCSCAN"
+
+
+def _is_send_complete(reply: Reply) -> bool:
+    return reply.command == "COMPLETE" and reply.fields.get("FUNCTION") == "FCMDOWNLOAD"
 
 
 @contextmanager
@@ -97,6 +108,17 @@ class Cutter:
         if ready not in self._ready_values:
             raise BridgeError.not_ready()
 
+    def _drain(self) -> None:
+        """Read off anything the cutter left on bulk IN, so it can't pass as this command's
+        answer. Stops at the first silence."""
+        for _ in range(_DRAIN_READS):
+            try:
+                stale = self._transport.bulk_in(_DRAIN_TIMEOUT_S)
+            except TimeoutError:
+                return
+            if stale:
+                log.warning("Dropped a leftover reply from the cutter: %r", stale[:200])
+
     def _reader(self) -> ReplyReader:
         return ReplyReader(self._transport.bulk_in, self._clock)
 
@@ -110,6 +132,7 @@ class Cutter:
         with self._lock:
             self._check_ready()
             with _plain_errors():
+                self._drain()
                 write_command(self._transport.bulk_out, pcscan_command(geometry, dpi))
                 deadline = self._clock() + deadline_s
                 replies = self._reader()
@@ -163,6 +186,7 @@ class Cutter:
         with self._lock:
             self._check_ready()
             try:
+                self._drain()
                 write_command(counting_out, header, fcm)
                 return self._send_replies(deadline_s)
             except BridgeError:
@@ -172,6 +196,12 @@ class Cutter:
                     raise BridgeError.maybe_sent() from e
                 if isinstance(e, CutterAbsent):
                     raise BridgeError.absent() from e
+                raise BridgeError.usb_error() from e
+            except Exception as e:
+                # Anything unforeseen: once a file byte went out, the cutter may hold the mat.
+                log.exception("The send failed unexpectedly")
+                if handed > header_bytes:
+                    raise BridgeError.maybe_sent() from e
                 raise BridgeError.usb_error() from e
 
     def _send_replies(self, deadline_s: float) -> str:
@@ -189,6 +219,8 @@ class Cutter:
                 acked = reply.text
             elif reply.command == "NACK":
                 raise BridgeError.said_no(reply.text)
+            elif reply.command == "COMPLETE" and not _is_send_complete(reply):
+                log.warning("Skipped a COMPLETE that isn't for the send: %s", reply.text)
             elif reply.command == "COMPLETE":
                 reason = reply.fields.get("REASON")
                 if reason == "SUCCESS":
