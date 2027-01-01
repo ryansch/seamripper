@@ -161,6 +161,7 @@ def test_serve_rejects_a_bad_port(port, capsys):
     with pytest.raises(SystemExit) as e:
         cli._parser().parse_args(["serve", "--port", port])
     assert e.value.code == 2
+    assert "argument --port" in capsys.readouterr().err
 
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"

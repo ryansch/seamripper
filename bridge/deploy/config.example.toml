@@ -21,5 +21,6 @@ enabled = ["identify", "ready", "scan"]
 ready_values = [1]
 
 # Scan resolutions (dpi) the bridge accepts; each has been tried on the machine.
-# 600 is also allowed here, but hasn't been tried yet.
+# The bridge would also accept 600, but it hasn't been tried over USB: don't add it until the
+# owner says yes to trying it.
 scan_dpis = [100, 150, 200, 300, 400]

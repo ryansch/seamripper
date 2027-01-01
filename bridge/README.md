@@ -55,6 +55,8 @@ cat /etc/udev/rules.d/70-scanncut.rules
    sudo git clone https://github.com/ryansch/seamripper.git /usr/local/src/seamripper
    ```
 
+   Until the bridge is merged into `main`, add `--branch cutter-bridge-server` before the URL.
+
 4. Make the virtual environment and install the bridge into it:
 
    ```sh
@@ -170,15 +172,18 @@ as `cutter_not_ready` ("Go to the Home screen on the cutter and try again").
 1. **Health.** From the Mac: `curl http://bobbin.local:8125/v1/health`. Expect
    `{"server_version": "...", "contract": "1"}`.
 2. **No kernel driver on the cutter.** On bobbin, with the cutter on: `lsusb -tv`. The
-   cutter's interface (`ID 04f9:210f`) shows `Driver=[none]`. If a driver is bound, stop and
+   cutter's interface (`ID 04f9:210f`) shows no driver: `Driver=[none]`, or `Driver=` with
+   nothing after it on older versions of lsusb. If a driver is bound, stop and
    find out why before going on.
 3. **Cutter status.** From the Mac: `seamripper cutter` (or `curl -H "Authorization: Bearer
    <token>" http://bobbin.local:8125/v1/cutter`). Expect connected, ready, model and serial.
-4. **Cutter switched off.** Switch the cutter off, run `seamripper cutter`: expect not connected
-   (`"connected": false`). Switch it on, wait for the Home screen, run it again: connected.
+4. **Cutter switched off.** Switch the cutter off, then ask for its status with the `curl`
+   form of step 3: expect `"connected": false`. Switch it on, wait for the Home screen, ask
+   again: `"connected": true`.
 5. **Power-cycle while idle (stale USB handle).** With the service running and idle (after step
    3 has opened the cutter), switch the cutter off and on, wait for the Home screen, then run
-   `seamripper cutter`. Expect connected and ready, with no restart of the service. If it says
+   `seamripper cutter` (or the `curl` form of step 3). Expect connected and ready, with no
+   restart of the service. If it says
    the cutter stopped answering, note it: the bridge should find the cutter again by itself.
 6. **12x12 at 200 dpi.** Load the 12x12 mat, Home screen:
    `seamripper scan --mat 12x12 --dpi 200 --out scan-12x12-200.png`. Expect 2336 x 2353 (or a
@@ -198,9 +203,11 @@ as `cutter_not_ready` ("Go to the Home screen on the cutter and try again").
    133 MB). Expect 4672 x 9507.
 10. **The first send.** Only after FCM export exists **and the owner says yes**. Add `"send"`
     to `enabled`, restart the service, Home screen, paper on the mat. Send the 100 mm
-    calibration square: `seamripper send calibrate.fcm`, and note what comes back (sent, or the
-    error and any `cutter_reply`). The bridge doesn't log the cutter's raw reply bytes; if they
-    must be recorded, that needs a USB capture on bobbin (for example usbmon), with its own yes.
+    calibration square: `seamripper send calibrate.fcm`. Record the cutter's reply: the job's
+    `cutter_reply` (`curl -H "Authorization: Bearer <token>"
+    http://bobbin.local:8125/v1/sends/<job id>`) holds the reply line as text, or the error
+    says what went wrong. The bridge doesn't log the raw reply bytes; if they're needed byte
+    for byte, that takes a USB capture on bobbin (for example usbmon), with its own yes.
     Then send it again: expect it refused as already sent ("That mat was already sent to the
     cutter ..."). Only with the owner's yes, `--force` it and confirm the cutter shows a second
     object.
