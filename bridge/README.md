@@ -55,8 +55,6 @@ cat /etc/udev/rules.d/70-scanncut.rules
    sudo git clone https://github.com/ryansch/seamripper.git /usr/local/src/seamripper
    ```
 
-   Until the bridge is merged into `main`, add `--branch cutter-bridge-server` before the URL.
-
 4. Make the virtual environment and install the bridge into it:
 
    ```sh

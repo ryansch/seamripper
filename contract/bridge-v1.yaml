@@ -3,6 +3,9 @@ info:
   title: seamripper cutter bridge
   version: "1"
   summary: Sends cut files to and scans from a Brother ScanNCut through bobbin.
+  description: >-
+    Any operation may also answer 400 bad_request for a request bobbin can't read, and 502
+    usb_error for an unexpected failure.
   license:
     name: MIT
     identifier: MIT

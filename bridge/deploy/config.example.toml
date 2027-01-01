@@ -13,7 +13,7 @@ tokens = "/etc/seamripper-bridge/tokens.toml"
 
 # The cutter commands that are switched on: identify, ready, send, scan.
 # Default: none. Each one is switched on only after the owner says yes to its first run.
-# send and scan need ready too. send stays off until bring-up step 3 (the first send).
+# send and scan need ready too. send stays off until checklist step 10 (the first send).
 enabled = ["identify", "ready", "scan"]
 
 # Ready-byte values that mean "on the Home screen, safe to send or scan".

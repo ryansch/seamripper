@@ -78,6 +78,10 @@ def test_contract_parses_and_names_v1():
     doc = load()
     assert doc["openapi"].startswith("3.1")
     assert doc["info"]["version"] == "1"
+    assert " ".join(doc["info"]["description"].split()) == (
+        "Any operation may also answer 400 bad_request for a request bobbin can't read, "
+        "and 502 usb_error for an unexpected failure."
+    )
     found = {(path, method) for path, ops in doc["paths"].items() for method in ops}
     assert OPERATIONS <= found
 

@@ -79,6 +79,9 @@ seamripper send goose-1.fcm                        # then press Start on the mac
 seamripper scan --mat 12x12 --out mat.png          # --dpi 300 by default
 ```
 
+seamripper doesn't write `.fcm` files yet (FCM export is the next milestone), so `send` needs
+one made elsewhere for now.
+
 `send` refuses a mat sent in the last 10 minutes; it asks before sending again, or pass
 `--force`. Each command takes `--bridge URL` to use another bridge for one run.
 

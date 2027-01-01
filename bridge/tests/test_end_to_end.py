@@ -34,7 +34,7 @@ class GatedCutter(FakeCutter):
         self.gate.set()
 
     def bulk_in(self, timeout_s):
-        self.gate.wait()
+        self.gate.wait(WAIT_S)
         return super().bulk_in(timeout_s)
 
 
