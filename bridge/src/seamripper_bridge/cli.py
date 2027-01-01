@@ -1,14 +1,36 @@
-"""The seamripper-bridge command: manage laptop tokens (and, from Task 8, run the server)."""
+"""The seamripper-bridge command: run the server and manage laptop tokens."""
 
 import argparse
+import logging
+import signal
 import sys
+import threading
 from pathlib import Path
 
 from seamripper_bridge import config as config_module
 from seamripper_bridge.config import ConfigError
+from seamripper_bridge.cutter import Cutter
+from seamripper_bridge.fakecutter import FakeCutter
+from seamripper_bridge.jobs import Jobs
+from seamripper_bridge.sends import SendLog
+from seamripper_bridge.server import make_server
 from seamripper_bridge.tokens import Tokens, TokensError
+from seamripper_bridge.transport import UsbTransport
 
 PROG = "seamripper-bridge"
+FAKE_CUTTER_NOTICE = "Using a fake cutter: nothing is sent over USB."
+
+log = logging.getLogger(__name__)
+
+
+def _port(text: str) -> int:
+    try:
+        port = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text} isn't a whole number") from None
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{port} isn't a port from 0 to 65535")
+    return port
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -37,8 +59,69 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("name")
     command("list-laptops", "show the laptops that have tokens")
     command("remove-laptop", "take a laptop's token away").add_argument("name")
-    # `serve` is added in Task 8.
+    serve_cmd = command("serve", "run the bridge's web service")
+    serve_cmd.add_argument(
+        "--fake-cutter",
+        action="store_true",
+        help="answer with a pretend cutter; nothing is sent over USB",
+    )
+    serve_cmd.add_argument(
+        "--host", default="0.0.0.0", help="address to listen on (default all, 0.0.0.0)"
+    )
+    serve_cmd.add_argument(
+        "--port", type=_port, help="port to listen on (default the config's port, 8125)"
+    )
     return parser
+
+
+def serve(
+    config_path: Path,
+    fake_cutter: bool = False,
+    host: str = "0.0.0.0",
+    port: int | None = None,
+    ready: threading.Event | None = None,
+    stop: threading.Event | None = None,
+) -> int:
+    """Run the bridge until SIGTERM, SIGINT or `stop` is set.
+
+    Once listening, `ready.port` is the port in use and `ready` is set (for tests, where
+    `--port 0` picks a free one). Signals are only caught when run on the main thread.
+    """
+    config = config_module.load(config_path)
+    stop = stop or threading.Event()
+    if fake_cutter:
+        print(FAKE_CUTTER_NOTICE, flush=True)
+        transport = FakeCutter()
+    else:
+        transport = UsbTransport()
+    cutter = Cutter(transport, config.ready_values)
+    jobs = Jobs(cutter, config, SendLog(config.state_dir / "sends.json"))
+    server = make_server(config, cutter, jobs, Tokens(config.tokens), host=host, port=port)
+
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous[signum] = signal.signal(signum, lambda *_: stop.set())
+    serving = threading.Thread(target=server.serve_forever, name="http", daemon=True)
+    try:
+        jobs.start()
+        serving.start()
+        bound_host, bound_port = server.server_address[:2]
+        log.info("Listening on http://%s:%d", bound_host, bound_port)
+        if ready is not None:
+            ready.port = bound_port
+            ready.set()
+        stop.wait()
+        log.info("Stopping")
+    finally:
+        if serving.is_alive():
+            server.shutdown()
+        server.server_close()
+        # Waits for a running job to end, so a send is never cut off halfway by a stop.
+        jobs.stop()
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    return 0
 
 
 def _add_laptop(tokens: Tokens, name: str) -> int:
@@ -62,9 +145,16 @@ def _remove_laptop(tokens: Tokens, name: str) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    ready: threading.Event | None = None,
+    stop: threading.Event | None = None,
+) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "serve":
+            logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+            return serve(args.config, args.fake_cutter, args.host, args.port, ready, stop)
         tokens = Tokens(config_module.load(args.config).tokens)
         if args.command == "add-laptop":
             return _add_laptop(tokens, args.name)
