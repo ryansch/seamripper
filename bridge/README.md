@@ -49,17 +49,20 @@ cat /etc/udev/rules.d/70-scanncut.rules
 
    `id` should list `scanncut`.
 
-3. Get the code:
+3. Get the code. Clone it as yourself with `gh` (no `sudo`; `gh` runs under your own login):
 
    ```sh
-   sudo git clone https://github.com/ryansch/seamripper.git /usr/local/src/seamripper
+   gh repo clone ryansch/seamripper ~/seamripper
    ```
+
+   The `sudo` steps below only read from this clone. The service doesn't use it once it's
+   installed, because the virtual environment, config and unit are copies.
 
 4. Make the virtual environment and install the bridge into it:
 
    ```sh
    sudo python3 -m venv /opt/seamripper-bridge
-   sudo /opt/seamripper-bridge/bin/pip install /usr/local/src/seamripper/bridge
+   sudo /opt/seamripper-bridge/bin/pip install ~/seamripper/bridge
    ```
 
    If `python3 -m venv` says `ensurepip is not available`, step 1 was skipped.
@@ -69,7 +72,7 @@ cat /etc/udev/rules.d/70-scanncut.rules
 
    ```sh
    sudo install -d -m 0750 -o seamripper-bridge -g seamripper-bridge /etc/seamripper-bridge
-   sudo install -m 0644 /usr/local/src/seamripper/bridge/deploy/config.example.toml /etc/seamripper-bridge/config.toml
+   sudo install -m 0644 ~/seamripper/bridge/deploy/config.example.toml /etc/seamripper-bridge/config.toml
    ```
 
    The tokens file is made by `add-laptop` (step 8). Run under sudo, the first `tokens.toml` it
@@ -89,7 +92,7 @@ cat /etc/udev/rules.d/70-scanncut.rules
 7. Install the service and start it:
 
    ```sh
-   sudo install -m 0644 /usr/local/src/seamripper/bridge/deploy/seamripper-bridge.service /etc/systemd/system/seamripper-bridge.service
+   sudo install -m 0644 ~/seamripper/bridge/deploy/seamripper-bridge.service /etc/systemd/system/seamripper-bridge.service
    sudo systemctl daemon-reload
    sudo systemctl enable --now seamripper-bridge
    systemctl status seamripper-bridge
@@ -113,15 +116,15 @@ Edit the config, then restart (the config is read at start; a bad one stops the 
 one sentence in the log saying what's wrong):
 
 ```sh
-sudo nano /etc/seamripper-bridge/config.toml
+sudo vim /etc/seamripper-bridge/config.toml
 sudo systemctl restart seamripper-bridge
 ```
 
 ### Updating
 
 ```sh
-sudo git -C /usr/local/src/seamripper pull
-sudo /opt/seamripper-bridge/bin/pip install --force-reinstall --no-deps /usr/local/src/seamripper/bridge
+cd ~/seamripper && gh repo sync
+sudo /opt/seamripper-bridge/bin/pip install --force-reinstall --no-deps ~/seamripper/bridge
 sudo systemctl restart seamripper-bridge
 ```
 
