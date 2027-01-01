@@ -116,7 +116,7 @@ Edit the config, then restart (the config is read at start; a bad one stops the 
 one sentence in the log saying what's wrong):
 
 ```sh
-sudo nano /etc/seamripper-bridge/config.toml
+sudo vim /etc/seamripper-bridge/config.toml
 sudo systemctl restart seamripper-bridge
 ```
 
