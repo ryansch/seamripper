@@ -34,6 +34,8 @@ if [ -f "$FLOX_ENV_PROJECT/pyproject.toml" ]; then
   uv sync --quiet --project "$FLOX_ENV_PROJECT"
 fi
 if [ -f "$UV_PROJECT_ENVIRONMENT/bin/activate" ]; then
+  # Keep activate from replacing the shell prompt (it exports PS1)
+  export VIRTUAL_ENV_DISABLE_PROMPT=1
   source "$UV_PROJECT_ENVIRONMENT/bin/activate"
 fi
 '''

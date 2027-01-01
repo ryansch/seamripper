@@ -11,7 +11,7 @@
       }
     },
     "hook": {
-      "on-activate": "export UV_PROJECT_ENVIRONMENT=\"$FLOX_ENV_CACHE/venv\"\nexport UV_CACHE_DIR=\"$FLOX_ENV_CACHE/uv-cache\"\nexport UV_PYTHON=\"$FLOX_ENV/bin/python3\"\nexport UV_PYTHON_DOWNLOADS=never\nif [ -f \"$FLOX_ENV_PROJECT/pyproject.toml\" ]; then\n  uv sync --quiet --project \"$FLOX_ENV_PROJECT\"\nfi\nif [ -f \"$UV_PROJECT_ENVIRONMENT/bin/activate\" ]; then\n  source \"$UV_PROJECT_ENVIRONMENT/bin/activate\"\nfi\n"
+      "on-activate": "export UV_PROJECT_ENVIRONMENT=\"$FLOX_ENV_CACHE/venv\"\nexport UV_CACHE_DIR=\"$FLOX_ENV_CACHE/uv-cache\"\nexport UV_PYTHON=\"$FLOX_ENV/bin/python3\"\nexport UV_PYTHON_DOWNLOADS=never\nif [ -f \"$FLOX_ENV_PROJECT/pyproject.toml\" ]; then\n  uv sync --quiet --project \"$FLOX_ENV_PROJECT\"\nfi\nif [ -f \"$UV_PROJECT_ENVIRONMENT/bin/activate\" ]; then\n  # Keep activate from replacing the shell prompt (it exports PS1)\n  export VIRTUAL_ENV_DISABLE_PROMPT=1\n  source \"$UV_PROJECT_ENVIRONMENT/bin/activate\"\nfi\n"
     },
     "profile": {},
     "options": {}
