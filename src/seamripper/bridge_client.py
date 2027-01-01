@@ -18,6 +18,7 @@ CHUNK = 1024 * 1024
 
 BAD_REPLY = "The cutter bridge sent an answer seamripper doesn't understand."
 TIMEOUT = "The cutter bridge didn't finish in time. Check the cutter's screen."
+CUT_SHORT = "The scan didn't arrive whole. Try again."
 
 
 class BridgeError(Exception):
@@ -92,6 +93,9 @@ class BridgeClient:
                 while n := self._readinto(response, view):
                     f.write(view[:n])
                     written += n
+                promised = response.headers.get("Content-Length")
+                if promised and promised.strip().isdigit() and int(promised) != written:
+                    raise BridgeError("unreachable", CUT_SHORT)
             os.replace(part, out)
         except BaseException:
             part.unlink(missing_ok=True)
@@ -140,6 +144,8 @@ class BridgeClient:
     def _readinto(self, response, view: memoryview) -> int:
         try:
             return response.readinto(view)
+        except http.client.IncompleteRead as e:
+            raise BridgeError("unreachable", CUT_SHORT) from e
         except (OSError, http.client.HTTPException) as e:
             raise self._unreachable() from e
 

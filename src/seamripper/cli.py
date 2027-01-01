@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tomllib
+import unicodedata
 from pathlib import Path
 
 import pikepdf
@@ -26,9 +27,11 @@ class _Stop(Exception):
 
 POLL_S = 0.5
 SEND_WAIT_S = 120
-SCAN_WAIT_S = 300
+SCAN_WAIT_S = 360
 SETUP_HINT = 'Run "seamripper cutter setup".'
 INTERRUPTED = 130  # the shell's exit code for Ctrl-C
+MAX_FCM = 8 * 1024 * 1024
+MAYBE_SENT = "The cutter may have received that mat. Check its screen before sending it again."
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -362,7 +365,12 @@ def send_file(path: Path, name: str | None, force: bool, bridge: str | None) -> 
         raise _Stop(f"no such file: {path}") from e
     except OSError as e:
         raise _Stop(f"cannot read {path}: {e.strerror or e}") from e
-    name = name if name is not None else path.stem
+    if len(data) > MAX_FCM:
+        raise _Stop("That cut file is too big to send (over 8 MB).")
+    if not data.startswith(b"#FCM"):
+        raise _Stop("That isn't a ScanNCut cut file (.fcm).")
+    if name is None or not _visible(name):
+        name = path.stem
     print(f'Sending "{name}"…', flush=True)
     try:
         job = client.start_send(data, name, force=force)
@@ -377,6 +385,10 @@ def send_file(path: Path, name: str | None, force: bool, bridge: str | None) -> 
         job = client.start_send(data, name, force=True)
     try:
         client.wait(job, SEND_WAIT_S, poll_s=POLL_S)
+    except BridgeError as e:
+        if e.code == "not_found":  # bobbin restarted and forgot the job mid-send
+            raise _Stop(MAYBE_SENT) from e
+        raise
     except KeyboardInterrupt:
         print(
             "Stopped waiting. The cutter may still get that mat; "
@@ -386,6 +398,11 @@ def send_file(path: Path, name: str | None, force: bool, bridge: str | None) -> 
         return INTERRUPTED
     print(f'sent "{name}" to the cutter — press Start on the machine')
     return 0
+
+
+def _visible(name: str) -> bool:
+    """Whether a name has anything to show once control characters are taken out."""
+    return bool("".join(c for c in name if unicodedata.category(c)[0] != "C").strip())
 
 
 def scan_mat(mat: str, dpi: int, out: Path, bridge: str | None) -> int:
@@ -430,6 +447,11 @@ def main(argv: list[str] | None = None) -> int:
                 return send_file(args.file, args.name, args.force, args.bridge)
             case "scan":
                 return scan_mat(args.mat, args.dpi, args.out, args.bridge)
+    except KeyboardInterrupt:
+        if args.command not in ("cutter", "send", "scan"):
+            raise
+        print("Stopped.", file=sys.stderr)
+        return INTERRUPTED
     except BridgeError as e:
         hint = f" {SETUP_HINT}" if e.code == "unauthorized" else ""
         print(f"seamripper: {e.message}{hint}", file=sys.stderr)

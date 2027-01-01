@@ -312,3 +312,44 @@ def test_unknown_path_404_is_checked_against_the_contract(bridge, client, monkey
     assert caught.value.code == "not_found"
     assert caught.value.status == 404
     assert checked == [(404, caught.value.body)]
+
+
+SHORT = "The scan didn't arrive whole. Try again."
+
+
+def test_save_scan_cut_short_saves_nothing(bridge, client, tmp_path):
+    bridge.image = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 100
+    bridge.image_cut_at = 1000
+    job = client.wait(client.start_scan("12x12"), timeout_s=10, poll_s=0)
+    out = tmp_path / "mat.png"
+    with pytest.raises(BridgeError) as caught:
+        client.save_scan(job["id"], out)
+    assert caught.value.message == SHORT
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_save_scan_checks_the_length_it_was_promised(client, tmp_path):
+    class Short:
+        def __init__(self):
+            self.headers = {"Content-Length": "10"}
+            self.left = [b"12345"]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def readinto(self, view):
+            if not self.left:
+                return 0
+            data = self.left.pop()
+            view[: len(data)] = data
+            return len(data)
+
+    client._open = lambda *args, **kwargs: Short()
+    out = tmp_path / "mat.png"
+    with pytest.raises(BridgeError) as caught:
+        client.save_scan("scan-1", out)
+    assert caught.value.message == SHORT
+    assert list(tmp_path.iterdir()) == []

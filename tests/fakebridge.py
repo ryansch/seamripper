@@ -70,6 +70,8 @@ class FakeBridge:
         self.polls_until_done = 0
         self.fail_with: dict | None = None
         self.image = b"\x89PNG\r\n\x1a\nfake image"
+        # Promise the whole image's Content-Length, send only this many bytes, then hang up.
+        self.image_cut_at: int | None = None
         self.scan_size = (4672, 9507)
         self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
         self.jobs: dict[str, dict] = {}
@@ -299,5 +301,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "image/png")
         self.send_header("Content-Length", str(len(image)))
         self.end_headers()
+        if self.fake.image_cut_at is not None:
+            self.wfile.write(image[: self.fake.image_cut_at])
+            self.wfile.flush()
+            self.close_connection = True
+            return
         for start in range(0, len(image), CHUNK):
             self.wfile.write(image[start : start + CHUNK])

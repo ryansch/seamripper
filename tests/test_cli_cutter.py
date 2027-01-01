@@ -382,3 +382,90 @@ def test_bridge_help_points_setup_at_url(capsys):
     with pytest.raises(SystemExit):
         main(["cutter", "--help"])
     assert "setup uses --url" in " ".join(capsys.readouterr().out.split())
+
+
+# final review fixes
+
+
+def test_scan_cut_short_is_plain_error(bridge, tmp_path, capsys):
+    bridge.image = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 100
+    bridge.image_cut_at = 500
+    out = tmp_path / "o.png"
+    assert main(["scan", "--mat", "12x12", "--out", str(out)]) == 2
+    assert capsys.readouterr().err == "seamripper: The scan didn't arrive whole. Try again.\n"
+    assert not out.exists()
+    assert not out.with_suffix(".part").exists()
+
+
+def test_send_too_big_is_refused_before_upload(bridge, tmp_path, capsys):
+    fcm = tmp_path / "a.fcm"
+    fcm.write_bytes(b"#FCM" + bytes(8 * 1024 * 1024 - 3))
+    assert main(["send", str(fcm)]) == 2
+    assert capsys.readouterr().err == "seamripper: That cut file is too big to send (over 8 MB).\n"
+    assert bridge.requests == []
+
+
+def test_send_exactly_8_mb_is_allowed(bridge, tmp_path):
+    fcm = tmp_path / "a.fcm"
+    fcm.write_bytes(b"#FCM" + bytes(8 * 1024 * 1024 - 4))
+    assert main(["send", str(fcm)]) == 0
+
+
+@pytest.mark.parametrize("data", [b"", b"PK\x03\x04 not a cut file", b"#FC"])
+def test_send_not_a_cut_file_is_refused_before_upload(bridge, tmp_path, capsys, data):
+    fcm = tmp_path / "a.fcm"
+    fcm.write_bytes(data)
+    assert main(["send", str(fcm)]) == 2
+    assert capsys.readouterr().err == "seamripper: That isn't a ScanNCut cut file (.fcm).\n"
+    assert bridge.requests == []
+
+
+def test_scan_waits_six_minutes():
+    assert cli.SCAN_WAIT_S == 360
+
+
+def test_send_job_forgotten_by_a_restart_is_maybe_sent(bridge, tmp_path, capsys):
+    bridge.polls_until_done = 3
+    bridge.errors["GET /v1/sends/{id}"] = [(404, error_body("not_found", "There's no such job."))]
+    fcm = tmp_path / "a.fcm"
+    fcm.write_bytes(FCM)
+    assert main(["send", str(fcm)]) == 2
+    assert capsys.readouterr().err == f"seamripper: {MAYBE}\n"
+
+
+def _ctrl_c(*args, **kwargs):
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize(
+    ("argv", "target"),
+    [
+        (["cutter"], "cutter"),
+        (["send", "FILE"], "start_send"),
+        (["scan", "--mat", "12x12", "--out", "OUT"], "start_scan"),
+    ],
+)
+def test_ctrl_c_elsewhere_says_stopped(bridge, tmp_path, capsys, monkeypatch, argv, target):
+    monkeypatch.setattr(f"seamripper.bridge_client.BridgeClient.{target}", _ctrl_c)
+    fcm = tmp_path / "a.fcm"
+    fcm.write_bytes(FCM)
+    argv = [{"FILE": str(fcm), "OUT": str(tmp_path / "o.png")}.get(a, a) for a in argv]
+    assert main(argv) == 130
+    assert capsys.readouterr().err == "Stopped.\n"
+
+
+def test_ctrl_c_while_saving_a_scan_leaves_no_part_file(bridge, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("seamripper.bridge_client.BridgeClient._readinto", _ctrl_c)
+    out = tmp_path / "o.png"
+    assert main(["scan", "--mat", "12x12", "--out", str(out)]) == 130
+    assert capsys.readouterr().err == "Stopped.\n"
+    assert not out.exists()
+    assert not out.with_suffix(".part").exists()
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\r\n", "\x07\t"])
+def test_send_blank_name_falls_back_to_the_file_stem(bridge, tmp_path, capsys, name):
+    fcm = tmp_path / "goose mat 1.fcm"
+    fcm.write_bytes(FCM)
+    assert main(["send", str(fcm), "--name", name]) == 0
+    assert bridge.jobs["send-1"]["name"] == "goose mat 1"
