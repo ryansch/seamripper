@@ -76,7 +76,7 @@ class SendLog:
         return None
 
     def record(self, job_id: str, sha256: str, name: str, laptop: str, outcome: str) -> None:
-        """Remember a finished send. Memory is updated first, so the guard holds even if the
+        """Remember a send (as `maybe_sent` when it starts). Memory is updated first, so the guard holds even if the
         file can't be written (that OSError is raised to the caller)."""
         now = self._clock()
         entry = {

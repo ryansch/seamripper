@@ -1,8 +1,9 @@
 """Send and scan jobs: one at a time across every laptop, run by one worker thread.
 
 Every submit checks and creates its job under one lock, so two laptops pressing Send together
-get one job and one refusal. A send that ends `done` or `maybe_sent` is written to the send log
-while its job still counts as busy, so no second send can slip between the two.
+get one job and one refusal. A send is written to the send log as `maybe_sent` before it touches
+the cutter, then marked `done` or removed (refused before the file) while its job still counts
+as busy, so no second send can slip in and a crash mid-send still holds the guard.
 
 Nothing here touches the cutter while a job is queued or running except the worker: `get`,
 `busy`, `active` and `image_path` read memory only, and a submit asks `cutter.connected()` only
