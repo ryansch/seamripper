@@ -11,6 +11,8 @@ SupplementaryGroups=scanncut
 ExecStart=/opt/seamripper-bridge/bin/seamripper-bridge serve
 StateDirectory=seamripper-bridge
 Restart=on-failure
+# Exit status 2 is a bad config or setup: stop once instead of restarting.
+RestartPreventExitStatus=2
 # A stop waits for a running send or scan (scans allow up to 5 minutes) instead of killing it.
 TimeoutStopSec=6min
 NoNewPrivileges=yes

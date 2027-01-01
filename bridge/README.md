@@ -129,6 +129,9 @@ sudo systemctl restart seamripper-bridge
 
 A stop or restart waits for a running send or scan to finish first (up to 6 minutes; a
 400 dpi 12x24 scan takes over a minute). Jobs still queued behind it are dropped.
+To quit at once anyway, send a second stop: when running `serve` in a terminal, press Ctrl-C
+again (the log says so); under systemd, `sudo systemctl kill seamripper-bridge`. Quitting
+mid-send means the cutter may have received the mat: check its screen before sending again.
 
 ## Trying it with no cutter
 
@@ -148,7 +151,7 @@ flox activate -- env PYTHONPATH=bridge/src python -m seamripper_bridge.cli serve
 ```
 
 `serve` also takes `--port N` (default the config's `port`, 8125). It stops on Ctrl-C or
-SIGTERM.
+SIGTERM, after any running job; a second Ctrl-C quits at once.
 
 ## Tests
 

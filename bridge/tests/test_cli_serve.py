@@ -3,6 +3,7 @@ import os
 import signal
 import socket
 import threading
+import time
 import tomllib
 import urllib.request
 from dataclasses import replace
@@ -187,9 +188,71 @@ def test_service_unit_runs_serve_as_the_service_user():
         "ExecStart=/opt/seamripper-bridge/bin/seamripper-bridge serve",
         "StateDirectory=seamripper-bridge",
         "Restart=on-failure",
+        "RestartPreventExitStatus=2",
         "NoNewPrivileges=yes",
         "ProtectSystem=strict",
         "ProtectHome=yes",
         "ReadWritePaths=/var/lib/seamripper-bridge /etc/seamripper-bridge",
     ]:
         assert line in lines
+
+
+def test_a_second_signal_while_a_job_runs_quits_now(tmp_path, monkeypatch, caplog):
+    # The first SIGTERM asks serve to stop and wait for the running send; the second restores
+    # the default handler and raises the signal again (here recorded instead of delivered).
+    caplog.set_level("INFO")
+    gate = threading.Event()
+    blocked = threading.Event()
+
+    class SlowCutter(FakeCutter):
+        def bulk_in(self, timeout_s):
+            blocked.set()
+            gate.wait(10)
+            return super().bulk_in(timeout_s)
+
+    quit_with = []
+
+    def fake_quit(signum):
+        quit_with.append((signum, signal.getsignal(signum)))
+        gate.set()
+
+    monkeypatch.setattr(cli, "UsbTransport", SlowCutter)
+    monkeypatch.setattr(cli, "_quit_now", fake_quit)
+    config = write_config(tmp_path, 'enabled = ["ready", "send"]\n')
+    token = Tokens(tmp_path / "tokens.toml").add("ryan")
+    ready = threading.Event()
+    before = signal.getsignal(signal.SIGTERM)
+
+    def drive():
+        if not ready.wait(10):
+            return
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{ready.port}/v1/sends",
+            data=b"#FCM" + b"x" * 10,
+            headers={"Authorization": f"Bearer {token}", "Seamripper-Name": "sq"},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=10).read()
+        if not blocked.wait(10):
+            return
+        os.kill(os.getpid(), signal.SIGTERM)
+        deadline = time.monotonic() + 10
+        while "waiting for the current job" not in caplog.text and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    driver = threading.Thread(target=drive, daemon=True)
+    driver.start()
+    code = cli.main(
+        ["serve", "--config", str(config), "--host", "127.0.0.1", "--port", "0"], ready=ready
+    )
+    driver.join(10)
+    gate.set()
+    assert code == 0
+    assert (
+        "Stopping: waiting for the current job to finish (press Ctrl-C again to quit now)."
+        in caplog.text
+    )
+    assert quit_with == [(signal.SIGTERM, signal.SIG_DFL)]
+    assert signal.getsignal(signal.SIGTERM) is before

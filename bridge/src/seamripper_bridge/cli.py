@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 import signal
 import sys
 import threading
@@ -19,6 +20,9 @@ from seamripper_bridge.transport import UsbTransport
 
 PROG = "seamripper-bridge"
 FAKE_CUTTER_NOTICE = "Using a fake cutter: nothing is sent over USB."
+STOPPING_NOTICE = (
+    "Stopping: waiting for the current job to finish (press Ctrl-C again to quit now)."
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,8 +104,21 @@ def serve(
 
     previous = {}
     if threading.current_thread() is threading.main_thread():
+        signalled = []
+
+        def on_signal(signum, _frame):
+            if signalled:
+                # A second signal: quit now, even in the middle of a job.
+                signal.signal(signum, signal.SIG_DFL)
+                _quit_now(signum)
+                return
+            signalled.append(signum)
+            log.info(STOPPING_NOTICE)
+            # Not stop.set() here: the main thread may hold the event's lock inside stop.wait().
+            threading.Thread(target=stop.set, name="stop", daemon=True).start()
+
         for signum in (signal.SIGTERM, signal.SIGINT):
-            previous[signum] = signal.signal(signum, lambda *_: stop.set())
+            previous[signum] = signal.signal(signum, on_signal)
     serving = threading.Thread(target=server.serve_forever, name="http", daemon=True)
     try:
         jobs.start()
@@ -112,7 +129,6 @@ def serve(
             ready.port = bound_port
             ready.set()
         stop.wait()
-        log.info("Stopping")
     finally:
         if serving.is_alive():
             server.shutdown()
@@ -122,6 +138,11 @@ def serve(
         for signum, handler in previous.items():
             signal.signal(signum, handler)
     return 0
+
+
+def _quit_now(signum: int) -> None:
+    """Raise `signum` again with its default handler in place, ending the process."""
+    os.kill(os.getpid(), signum)
 
 
 def _add_laptop(tokens: Tokens, name: str) -> int:
