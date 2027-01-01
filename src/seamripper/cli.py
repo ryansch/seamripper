@@ -5,11 +5,13 @@ import dataclasses
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import pikepdf
 
-from seamripper import library
+from seamripper import library, settings
+from seamripper.bridge_client import BridgeClient, BridgeError
 from seamripper.calibration import calibration_svg
 from seamripper.layout import MATS, DoesNotFit, cut_outline, layout, mat_svg
 from seamripper.library import LibraryError, LibraryPiece
@@ -20,6 +22,13 @@ from seamripper.vector import PatternError, read_pattern
 
 class _Stop(Exception):
     """An expected failure: printed as `seamripper: <message>`, exit code 2."""
+
+
+POLL_S = 0.5
+SEND_WAIT_S = 120
+SCAN_WAIT_S = 300
+SETUP_HINT = 'Run "seamripper cutter setup".'
+INTERRUPTED = 130  # the shell's exit code for Ctrl-C
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -79,6 +88,35 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="SVG file to write (PATH-1.svg, PATH-2.svg, ... for several mats)",
     )
+
+    def with_bridge(sub: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        sub.add_argument(
+            "--bridge",
+            metavar="URL",
+            help="cutter bridge address for this run (default: the saved one); "
+            "setup uses --url instead",
+        )
+        return sub
+
+    cutter = with_bridge(
+        subparsers.add_parser("cutter", help="show the cutter's state, or set up the bridge")
+    )
+    cutter_commands = cutter.add_subparsers(dest="cutter_command")
+    setup = cutter_commands.add_parser(
+        "setup", help="save the bridge address and this laptop's token"
+    )
+    setup.add_argument("--url", metavar="URL", help="cutter bridge address")
+    setup.add_argument("--token", metavar="TOKEN", help='token from "seamripper-bridge add-laptop"')
+
+    send = with_bridge(subparsers.add_parser("send", help="send a cut file to the cutter"))
+    send.add_argument("file", type=Path, metavar="FILE", help="ScanNCut cut file (.fcm)")
+    send.add_argument("--force", action="store_true", help="send even if it was just sent")
+    send.add_argument("--name", help="name shown for the job (default: the file name)")
+
+    scan = with_bridge(subparsers.add_parser("scan", help="scan a mat on the cutter"))
+    scan.add_argument("--mat", required=True, choices=list(MATS))
+    scan.add_argument("--dpi", type=int, default=300, metavar="N", help="resolution (default: 300)")
+    scan.add_argument("--out", required=True, type=Path, metavar="PATH", help="PNG file to write")
     return parser
 
 
@@ -237,6 +275,137 @@ def cut(queries: list[str], mat: str, out: Path, root: Path) -> int:
     return 0
 
 
+def _load_settings(damaged_ok: bool = False) -> settings.Settings:
+    path = settings.CONFIG_PATH
+    try:
+        return settings.load(path)
+    except tomllib.TOMLDecodeError as e:
+        if damaged_ok:
+            return settings.Settings()
+        raise _Stop(f"The cutter settings file is damaged: {path}. {SETUP_HINT}") from e
+    except OSError as e:
+        raise _Stop(f"cannot read {e.filename or path}: {e.strerror or e}") from e
+
+
+def _client(bridge: str | None) -> BridgeClient:
+    """A client for this laptop; stops before any request if it has no token yet."""
+    saved = _load_settings()
+    if not saved.token:
+        raise _Stop(f"This laptop isn't set up for the cutter yet. {SETUP_HINT}")
+    return BridgeClient(bridge or saved.bridge_url, saved.token)
+
+
+def show_cutter(bridge: str | None) -> int:
+    state = _client(bridge).cutter()
+    if not state["connected"]:
+        print("Cutter: not connected. Check that it's switched on.")
+        return 0
+    ready = {True: "ready", False: "not ready"}.get(state["ready"], "ready unknown")
+    print(f"Cutter: connected, {ready}")
+    usb = state.get("usb") or {}
+    identity = state.get("identity") or {}
+    parts = [usb.get("product")]
+    if identity.get("a1") is not None:
+        parts.append(f"serial {identity['a1']}")
+    if identity.get("firmware") is not None:
+        parts.append(f"firmware {identity['firmware']}")
+    parts = [p for p in parts if p]
+    if parts:
+        print(f"Machine: {', '.join(parts)}")
+    if state["busy"]:
+        print("Busy: a job is running.")
+    return 0
+
+
+def setup_cutter(url: str | None, token: str | None) -> int:
+    current = _load_settings(damaged_ok=True)  # setup is how a damaged file gets replaced
+    try:
+        if url is None:
+            url = input(f"Bridge address [{current.bridge_url}]: ").strip() or current.bridge_url
+        if token is None:
+            token = input('Token from "seamripper-bridge add-laptop": ').strip()
+    except EOFError as e:
+        raise _Stop(f"setup needs a bridge address and a token. {SETUP_HINT}") from e
+    if not token:
+        raise _Stop('Setup needs the token from "seamripper-bridge add-laptop".')
+    new = settings.Settings(url, token)
+    path = settings.CONFIG_PATH
+    try:
+        settings.save(new, path)
+    except ValueError as e:
+        raise _Stop(str(e)) from e
+    except OSError as e:
+        raise _Stop(f"cannot write {e.filename or path}: {e.strerror or e}") from e
+    try:
+        state = BridgeClient(new.bridge_url, new.token).cutter()
+    except BridgeError:
+        print("Saved.")
+        raise
+    answer = "cutter connected" if state.get("connected") else "cutter not connected"
+    print(f"Saved. The bridge answered: {answer}")
+    return 0
+
+
+def _ask_to_resend() -> bool:
+    try:
+        answer = input("That mat was already sent. Send it again anyway? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def send_file(path: Path, name: str | None, force: bool, bridge: str | None) -> int:
+    client = _client(bridge)
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError as e:
+        raise _Stop(f"no such file: {path}") from e
+    except OSError as e:
+        raise _Stop(f"cannot read {path}: {e.strerror or e}") from e
+    name = name if name is not None else path.stem
+    print(f'Sending "{name}"…', flush=True)
+    try:
+        job = client.start_send(data, name, force=force)
+    except BridgeError as e:
+        if e.code != "already_sent" or force:
+            raise
+        if not sys.stdin.isatty():
+            raise _Stop(f"{e.message}\nUse --force to send it again.") from e
+        if not _ask_to_resend():
+            print("Not sent.")
+            return 1
+        job = client.start_send(data, name, force=True)
+    try:
+        client.wait(job, SEND_WAIT_S, poll_s=POLL_S)
+    except KeyboardInterrupt:
+        print(
+            "Stopped waiting. The cutter may still get that mat; "
+            "check its screen before sending it again.",
+            file=sys.stderr,
+        )
+        return INTERRUPTED
+    print(f'sent "{name}" to the cutter — press Start on the machine')
+    return 0
+
+
+def scan_mat(mat: str, dpi: int, out: Path, bridge: str | None) -> int:
+    client = _client(bridge)
+    _check_folder(out.parent)
+    print(f"Scanning the {mat} mat at {dpi} dpi…", flush=True)
+    job = client.start_scan(mat, dpi)
+    try:
+        job = client.wait(job, SCAN_WAIT_S, poll_s=POLL_S)
+    except KeyboardInterrupt:
+        print("Stopped waiting. The scan may still finish on the cutter.", file=sys.stderr)
+        return INTERRUPTED
+    try:
+        client.save_scan(job["id"], out)
+    except OSError as e:  # BridgeError isn't an OSError: only the file write lands here
+        raise _Stop(f"cannot write {e.filename or out}: {e.strerror or e}") from e
+    print(f"Saved a {job['width_px']} x {job['height_px']} scan to {out}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -253,6 +422,18 @@ def main(argv: list[str] | None = None) -> int:
                 return set_mode(args.queries, args.mode, args.library)
             case "cut":
                 return cut(args.queries, args.mat, args.out, args.library)
+            case "cutter" if args.cutter_command == "setup":
+                return setup_cutter(args.url, args.token)
+            case "cutter":
+                return show_cutter(args.bridge)
+            case "send":
+                return send_file(args.file, args.name, args.force, args.bridge)
+            case "scan":
+                return scan_mat(args.mat, args.dpi, args.out, args.bridge)
+    except BridgeError as e:
+        hint = f" {SETUP_HINT}" if e.code == "unauthorized" else ""
+        print(f"seamripper: {e.message}{hint}", file=sys.stderr)
+        return 2
     except (_Stop, PatternError, TestSquareError, LibraryError, DoesNotFit) as e:
         print(f"seamripper: {e}", file=sys.stderr)
         return 2
