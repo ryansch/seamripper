@@ -43,10 +43,11 @@ class BridgeError(Exception):
     @classmethod
     def already_sent(cls, minutes: float, earlier_job_id: str) -> "BridgeError":
         m = max(1, int(minutes))
+        ago = "1 minute" if m == 1 else f"{m} minutes"
         return cls(
             "already_sent",
             409,
-            f"That mat was already sent to the cutter {m} minutes ago.",
+            f"That mat was already sent to the cutter {ago} ago.",
             earlier_job_id=earlier_job_id,
         )
 

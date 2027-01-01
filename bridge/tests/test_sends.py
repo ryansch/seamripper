@@ -106,3 +106,27 @@ def test_failed_write_keeps_the_guard_in_memory(tmp_path, monkeypatch):
         log.record("job1", SHA, "m", "ryan", "done")
     assert log.recent(SHA)["job_id"] == "job1"
     assert not list(tmp_path.iterdir())  # the temp file was cleaned up
+
+
+def test_update_replaces_the_outcome_and_time(tmp_path):
+    clock = Clock()
+    path = tmp_path / "sends.json"
+    log = SendLog(path, clock)
+    log.record("job1", SHA, "m", "ryan", "maybe_sent")
+    clock.now += 100
+    log.update("job1", "done")
+    [entry] = json.loads(path.read_text())["sends"]
+    assert (entry["job_id"], entry["outcome"], entry["at"]) == ("job1", "done", clock.now)
+    assert SendLog(path, clock).recent(SHA)["outcome"] == "done"
+
+
+def test_forget_removes_only_that_job(tmp_path):
+    clock = Clock()
+    path = tmp_path / "sends.json"
+    log = SendLog(path, clock)
+    log.record("job1", SHA, "m", "ryan", "done")
+    log.record("job2", OTHER, "m", "ryan", "maybe_sent")
+    log.forget("job2")
+    assert log.recent(OTHER) is None
+    assert SendLog(path, clock).recent(OTHER) is None
+    assert SendLog(path, clock).recent(SHA)["job_id"] == "job1"

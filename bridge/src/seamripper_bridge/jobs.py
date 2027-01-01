@@ -102,11 +102,14 @@ class Jobs:
         config: Config,
         sends: SendLog,
         clock: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
     ):
         self._cutter = cutter
         self._config = config
         self._sends = sends
         self._clock = clock
+        # The scan cooldown runs on this, so a wall clock set after boot can't stretch it.
+        self._monotonic = monotonic
         self._scans = Path(config.state_dir) / "scans"
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
@@ -138,7 +141,7 @@ class Jobs:
         with self._lock:
             self._refuse_if_unavailable("scan")
             if self._last_scan_finished is not None:
-                left = COOL_S - (self._clock() - self._last_scan_finished)
+                left = COOL_S - (self._monotonic() - self._last_scan_finished)
                 if left > 0:
                     raise BridgeError.cooling(math.ceil(left))
             try:
@@ -293,22 +296,31 @@ class Jobs:
                 self._finish(job, error=BridgeError.usb_error())
 
     def _run_send(self, job: Job, data: bytes) -> None:
+        # Logged as maybe_sent before anything goes to the cutter, so if bobbin dies mid-send
+        # the guard still holds after it restarts. The job is still running while the log
+        # changes, so no new send can be submitted in between.
+        self._log_send(self._sends.record, job.id, job.sha256, job.name, job.laptop, "maybe_sent")
         try:
             reply = self._cutter.send(data)
         except BridgeError as e:
-            if e.code == "maybe_sent":
-                self._record(job, "maybe_sent")
+            if e.code != "maybe_sent":
+                self._log_send(self._sends.forget, job.id)
             self._finish(job, error=e)
             return
-        self._record(job, "done")
+        except Exception:
+            # Unforeseen, so the cutter may hold the mat: the guard keeps holding.
+            log.exception("Send %s failed unexpectedly", job.id)
+            self._finish(job, error=BridgeError.maybe_sent())
+            return
+        self._log_send(self._sends.update, job.id, "done")
         self._finish(job, reply=reply)
 
-    def _record(self, job: Job, outcome: str) -> None:
-        # The job is still running here, so no new send can be submitted until this is written.
+    @staticmethod
+    def _log_send(change: Callable[..., None], job_id: str, *args) -> None:
         try:
-            self._sends.record(job.id, job.sha256, job.name, job.laptop, outcome)
+            change(job_id, *args)
         except OSError:
-            log.exception("Couldn't write the send log for job %s; it's kept in memory", job.id)
+            log.exception("Couldn't write the send log for job %s; it's kept in memory", job_id)
 
     def _run_scan(self, job: Job) -> None:
         try:
@@ -363,4 +375,4 @@ class Jobs:
             if width is not None:
                 job.width_px, job.height_px = width, height
             if job.kind == "scan":
-                self._last_scan_finished = now
+                self._last_scan_finished = self._monotonic()

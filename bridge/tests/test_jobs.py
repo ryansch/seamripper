@@ -34,11 +34,14 @@ def ticking_clock(step=0.001):
 class Rig:
     def __init__(self, tmp_path, enabled=ALL, sends_cls=SendLog):
         self.clock = Clock()
+        self.mono = Clock(now=5_000.0)
         self.fake = FakeCutter()
         self.cutter = Cutter(self.fake, frozenset({1}), clock=ticking_clock())
         self.config = Config(state_dir=tmp_path, enabled=enabled)
         self.sends = sends_cls(tmp_path / "sends.json", self.clock)
-        self.jobs = Jobs(self.cutter, self.config, self.sends, clock=self.clock)
+        self.jobs = Jobs(
+            self.cutter, self.config, self.sends, clock=self.clock, monotonic=self.mono
+        )
 
 
 @pytest.fixture
@@ -101,7 +104,7 @@ def test_already_sent_says_at_least_one_minute(rig):
     rig.jobs.submit_send(FCM, "m", "ryan", False)
     rig.jobs.run_once()
     error = raises_code("already_sent", rig.jobs.submit_send, FCM, "m", "ryan", False)
-    assert "1 minutes ago" in error.message
+    assert "1 minute ago" in error.message
 
 
 def test_maybe_sent_blocks_a_resend(rig):
@@ -181,15 +184,25 @@ def test_busy_names_the_kind_and_laptop(rig):
 def test_scan_cooldown(rig):
     rig.jobs.submit_scan("12x12", 100, "ryan")
     rig.jobs.run_once()
-    rig.clock.now += 10
+    rig.mono.now += 10
     error = raises_code("cutter_busy", rig.jobs.submit_scan, "12x12", 100, "ryan")
     assert error.message == "The cutter needs a moment after a scan. Try again in 20 seconds."
-    rig.clock.now += 9.5
+    rig.mono.now += 9.5
     error = raises_code("cutter_busy", rig.jobs.submit_scan, "12x12", 100, "ryan")
     assert "Try again in 11 seconds." in error.message
     rig.jobs.submit_send(FCM, "m", "kim", False)  # the pause is for scans only
     rig.jobs.run_once()
-    rig.clock.now += 11.5  # 31 s after the scan finished
+    rig.mono.now += 11.5  # 31 s after the scan finished
+    rig.jobs.submit_scan("12x12", 100, "ryan")
+
+
+def test_scan_cooldown_ignores_the_wall_clock(rig):
+    rig.jobs.submit_scan("12x12", 100, "ryan")
+    rig.jobs.run_once()
+    rig.clock.now += 3600  # the wall clock jumps (e.g. the time syncs after boot)
+    raises_code("cutter_busy", rig.jobs.submit_scan, "12x12", 100, "ryan")
+    rig.clock.now -= 7200
+    rig.mono.now += 31
     rig.jobs.submit_scan("12x12", 100, "ryan")
 
 
@@ -197,7 +210,7 @@ def test_failed_scan_also_cools_down(rig):
     rig.fake.nack = True
     rig.jobs.submit_scan("12x12", 100, "ryan")
     rig.jobs.run_once()
-    rig.clock.now += 5
+    rig.mono.now += 5
     raises_code("cutter_busy", rig.jobs.submit_scan, "12x12", 100, "ryan")
 
 
@@ -269,7 +282,7 @@ def test_unplugged_mid_send_then_replugged(rig):
     assert rig.fake.received == [other]
 
 
-def test_unexpected_exception_fails_with_usb_error(rig, monkeypatch):
+def test_unexpected_exception_in_a_send_is_maybe_sent(rig, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("surprise")
 
@@ -277,10 +290,21 @@ def test_unexpected_exception_fails_with_usb_error(rig, monkeypatch):
     job = rig.jobs.submit_send(FCM, "m", "ryan", False)
     rig.jobs.run_once()
     body = check(rig.jobs.get(job.id))
-    assert body["error"]["error"] == "usb_error"
+    assert body["error"]["error"] == "maybe_sent"
     assert body["cutter_reply"] is None
     monkeypatch.undo()
-    rig.jobs.submit_send(FCM, "m", "ryan", False)  # a usb_error is no send
+    # Nobody knows how far it got, so the guard holds.
+    raises_code("already_sent", rig.jobs.submit_send, FCM, "m", "ryan", False)
+
+
+def test_unexpected_exception_in_a_scan_fails_with_usb_error(rig, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("surprise")
+
+    monkeypatch.setattr(rig.cutter, "scan", boom)
+    job = rig.jobs.submit_scan("12x12", 100, "ryan")
+    rig.jobs.run_once()
+    assert check(rig.jobs.get(job.id))["error"]["error"] == "usb_error"
 
 
 def test_retention(rig, tmp_path):
@@ -401,3 +425,77 @@ def test_scan_that_cant_be_saved(rig, monkeypatch, tmp_path):
         "message": "bobbin couldn't save the scan (its disk may be full).",
     }
     assert list((tmp_path / "scans").iterdir()) == []
+
+
+# Final review fixes
+
+
+def test_already_sent_says_minutes_after_the_first(rig):
+    rig.jobs.submit_send(FCM, "m", "ryan", False)
+    rig.jobs.run_once()
+    rig.clock.now += 61
+    error = raises_code("already_sent", rig.jobs.submit_send, FCM, "m", "ryan", False)
+    assert error.message == "That mat was already sent to the cutter 1 minute ago."
+
+
+def test_send_is_logged_as_maybe_sent_before_any_usb_write(rig, tmp_path, monkeypatch):
+    """If bobbin dies mid-send, what's on disk must already hold the guard."""
+    sha = hashlib.sha256(FCM).hexdigest()
+    seen = {}
+    real_send = rig.cutter.send
+
+    def send(data, *args, **kwargs):
+        assert rig.fake.out_bytes == 0
+        after_a_crash = SendLog(tmp_path / "sends.json", rig.clock)
+        seen["entry"] = after_a_crash.recent(sha)
+        return real_send(data, *args, **kwargs)
+
+    monkeypatch.setattr(rig.cutter, "send", send)
+    job = rig.jobs.submit_send(FCM, "m", "ryan", False)
+    rig.jobs.run_once()
+    assert seen["entry"]["job_id"] == job.id
+    assert seen["entry"]["outcome"] == "maybe_sent"
+    [entry] = SendLog(tmp_path / "sends.json", rig.clock)._entries
+    assert (entry["job_id"], entry["outcome"]) == (job.id, "done")
+
+
+def test_send_refused_before_the_file_leaves_no_log_entry(rig, tmp_path):
+    rig.fake.ready_byte = 7
+    job = rig.jobs.submit_send(FCM, "m", "ryan", False)
+    rig.jobs.run_once()
+    assert check(rig.jobs.get(job.id))["error"]["error"] == "cutter_not_ready"
+    assert SendLog(tmp_path / "sends.json", rig.clock)._entries == []
+    rig.fake.ready_byte = 1
+    rig.jobs.submit_send(FCM, "m", "ryan", False)
+
+
+def test_maybe_sent_stays_in_the_log(rig, tmp_path):
+    rig.fake.silent = True
+    job = rig.jobs.submit_send(FCM, "m", "ryan", False)
+    rig.jobs.run_once()
+    [entry] = SendLog(tmp_path / "sends.json", rig.clock)._entries
+    assert (entry["job_id"], entry["outcome"]) == (job.id, "maybe_sent")
+
+
+def test_scan_cutter_vanishes_then_the_next_scan_works(rig):
+    real_bulk_in = rig.fake.bulk_in
+    reads = itertools.count()
+
+    def bulk_in(timeout_s):
+        if rig.fake.commands and next(reads) == 2:
+            rig.fake.absent = True
+        return real_bulk_in(timeout_s)
+
+    rig.fake.bulk_in = bulk_in
+    job = rig.jobs.submit_scan("12x12", 100, "ryan")
+    rig.jobs.run_once()
+    assert check(rig.jobs.get(job.id))["error"]["error"] == "cutter_absent"
+    rig.fake.absent = False
+    rig.fake.bulk_in = real_bulk_in
+    raises_code("cutter_busy", rig.jobs.submit_scan, "12x12", 100, "ryan")
+    rig.mono.now += 31
+    nxt = rig.jobs.submit_scan("12x12", 100, "ryan")
+    rig.jobs.run_once()
+    body = check(rig.jobs.get(nxt.id))
+    assert body["state"] == "done"
+    assert body["width_px"] == 1168

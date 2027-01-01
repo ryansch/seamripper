@@ -258,7 +258,7 @@ def test_send_vanishes_after_ack_is_maybe_sent():
             409,
             {
                 "error": "already_sent",
-                "message": "That mat was already sent to the cutter 1 minutes ago.",
+                "message": "That mat was already sent to the cutter 1 minute ago.",
                 "earlier_job_id": "j1",
             },
         ),

@@ -2,6 +2,8 @@
 Description=seamripper cutter bridge (Brother ScanNCut over USB)
 Wants=network-online.target
 After=network-online.target
+Wants=time-sync.target
+After=time-sync.target
 
 [Service]
 Type=simple

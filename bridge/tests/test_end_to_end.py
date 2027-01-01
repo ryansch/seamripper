@@ -91,7 +91,7 @@ def test_send_then_already_sent_then_forced(bridge):
     assert e.value.code == "already_sent"
     assert e.value.status == 409
     assert e.value.body["earlier_job_id"] == job["id"]
-    assert e.value.message == "That mat was already sent to the cutter 1 minutes ago."
+    assert e.value.message == "That mat was already sent to the cutter 1 minute ago."
 
     forced = bridge.kim.start_send(FCM, "goose 15in mat 2", force=True)
     assert forced["laptop"] == "kim"

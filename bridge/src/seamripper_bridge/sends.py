@@ -92,6 +92,22 @@ class SendLog:
             self._entries.append(entry)
             self._write(list(self._entries))
 
+    def update(self, job_id: str, outcome: str) -> None:
+        """Change a recorded send's outcome, timed from now. OSError as for `record`."""
+        now = self._clock()
+        with self._lock:
+            self._entries = [
+                {**e, "outcome": outcome, "at": now} if e["job_id"] == job_id else e
+                for e in self._entries
+            ]
+            self._write(list(self._entries))
+
+    def forget(self, job_id: str) -> None:
+        """Remove a recorded send: it never reached the cutter. OSError as for `record`."""
+        with self._lock:
+            self._entries = [e for e in self._entries if e["job_id"] != job_id]
+            self._write(list(self._entries))
+
     def _write(self, entries: list[dict]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".sends.", suffix=".tmp")

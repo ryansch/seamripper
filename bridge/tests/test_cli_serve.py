@@ -193,6 +193,8 @@ def test_service_unit_runs_serve_as_the_service_user():
         "ProtectSystem=strict",
         "ProtectHome=yes",
         "ReadWritePaths=/var/lib/seamripper-bridge /etc/seamripper-bridge",
+        "Wants=time-sync.target",
+        "After=time-sync.target",
     ]:
         assert line in lines
 
